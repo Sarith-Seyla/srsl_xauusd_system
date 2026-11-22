@@ -1,0 +1,29 @@
+from __future__ import annotations
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    database_url: str = "sqlite:///./data/analyst.db"
+    market_provider: str = "yahoo"
+    yahoo_symbol: str = "XAUUSD=X"
+    yahoo_fallback_symbol: str = "GC=F"
+    twelvedata_api_key: str = ""
+    llm_api_key: str = ""
+    llm_base_url: str = "https://api.openai.com/v1"
+    llm_model: str = "gpt-4o-mini"
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    api_key: str = ""
+    enable_scheduler: bool = True
+    analysis_interval_seconds: int = 60
+    display_timezone: str = "Asia/Phnom_Penh"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080"
+    news_rss_url: str = ""
+    calendar_url: str = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+
+def get_settings() -> Settings:
+    return Settings()

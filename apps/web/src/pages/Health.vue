@@ -1,0 +1,44 @@
+<template>
+  <section class="grid two" v-if="health">
+    <article class="card">
+      <h2>Services</h2>
+      <div class="row"><span>Database</span><strong>{{ health.database_ok ? "connected" : "error" }}</strong></div>
+      <div class="row"><span>Saved analyses</span><strong>{{ health.snapshots }}</strong></div>
+      <div class="row"><span>Scheduler</span><strong>{{ health.scheduler ? `every ${health.interval_seconds}s` : "off" }}</strong></div>
+      <div class="row"><span>Provider</span><strong>{{ health.market_provider }}</strong></div>
+      <div class="row"><span>Last fetch</span><strong>{{ health.status.last_fetch || "—" }}</strong></div>
+      <div class="row"><span>Last analysis</span><strong>{{ health.status.last_success || "—" }}</strong></div>
+      <div class="row"><span>Last state</span><strong>{{ health.status.last_state || "—" }} / {{ health.status.last_score ?? "—" }}</strong></div>
+      <div class="row"><span>Calendar</span><strong>{{ health.status.calendar_status || "—" }}</strong></div>
+      <div class="row"><span>News</span><strong>{{ health.status.news_status || "—" }}</strong></div>
+      <p v-if="health.status.last_error" class="down">{{ health.status.last_error }}</p>
+    </article>
+    <article class="card">
+      <h2>Model catalog</h2>
+      <p>{{ models.statement }}</p>
+      <table>
+        <thead><tr><th>Model</th><th>Status</th><th>Note</th></tr></thead>
+        <tbody>
+          <tr v-for="item in models.models || []" :key="item.id">
+            <td>{{ item.id }}</td>
+            <td>{{ item.status }}</td>
+            <td class="muted">{{ item.note }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </article>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { onMounted, ref } from "vue";
+import { request } from "../api";
+
+const health = ref<any>(null);
+const models = ref<{ statement?: string; models?: { id: string; status: string; note: string }[] }>({});
+
+onMounted(async () => {
+  health.value = await request("/api/v1/system/health");
+  models.value = await request("/api/v1/models");
+});
+</script>
