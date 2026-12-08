@@ -11,6 +11,7 @@ from core.market_data.types import Candle, Quote
 from core.price_action.structure import breaks, fair_value_gaps, order_blocks, premium_discount, structure_label, swings
 from core.regime_detection import classify_regime
 from core.scenario_engine.generator import build_scenario, estimate_entry_match, neutral_scenario, risk_reward
+from core.scenario_engine.short_trade import build_short_trade
 from core.scoring.score import (
     confirmation_component,
     decide_state,
@@ -256,6 +257,12 @@ def analyze(bundle: dict) -> dict:
         },
         "assumptions": chosen.get("assumptions", []),
         "chart_read": _chart_read(direction, h1, h4, checked.get("M15", {}).get("candles", []), chosen, conflict),
+        "short_trade": build_short_trade(
+            last_price,
+            trade_atr,
+            checked.get("M15", {}).get("candles", []),
+            checked.get("M5", {}).get("candles", []) or raw.get("M5", []),
+        ),
         "versions": {
             "features": FEATURE_VERSION,
             "score": SCORE_VERSION,

@@ -430,6 +430,50 @@ def test_m15_stop_stays_by_the_nearest_swing():
     assert all(target["price"] is None or target["price"] > 90 for target in scenario["targets"])
 
 
+def _minute(index, open_, high, low, close):
+    return Candle(
+        timestamp=datetime(2026, 12, 8, 8, 0, tzinfo=timezone.utc) + timedelta(minutes=index),
+        open=open_,
+        high=high,
+        low=low,
+        close=close,
+    )
+
+
+def test_short_trade_uses_the_nearby_m15_zone_and_waits_for_an_m5_reclaim():
+    from core.scenario_engine.short_trade import build_short_trade
+
+    m15 = [
+        _minute(0, 100, 101, 99, 100),
+        _minute(15, 100, 108, 100, 107),
+        _minute(30, 107, 112, 106, 111),
+        _minute(45, 130, 132, 129, 131),
+        _minute(60, 131, 134, 130, 133),
+        _minute(75, 133, 136, 132, 135),
+    ]
+    inside = [
+        _minute(80, 134, 135, 120, 128),
+    ]
+    waiting = build_short_trade(135, 8, m15, inside)
+    assert waiting["zone"] is not None
+    assert 135 - waiting["zone"]["high"] <= 16
+    assert waiting["reclaim"] is False
+    assert waiting["signal"] == "WAIT"
+    assert waiting["stop"] is None
+
+    reclaimed = [
+        _minute(80, 134, 136, 120, 136),
+    ]
+    done = build_short_trade(136, 8, m15, reclaimed)
+    assert done["reclaim"] is True
+    assert done["reward_ratio"] == done["targets"][1]["risk_reward"] if done["signal"] != "WAIT" else done["reward_ratio"]
+    if done["reward_ratio"] is not None and done["reward_ratio"] < 2:
+        assert done["signal"] == "WAIT"
+        assert "under 1:2" in done["hide_reason"]
+        assert done["stop"] is None
+        assert done["targets"] == []
+
+
 def test_chronological_split_does_not_shuffle():
     splits = chronological_split(100)
     assert splits["train"][0] == 0

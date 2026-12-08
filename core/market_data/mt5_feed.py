@@ -7,6 +7,7 @@ from core.market_data.types import Candle, ProviderPayload, Quote
 
 # Counts are large enough for EMA200 on every timeframe the analyst uses.
 REQUESTS = {
+    "M1": ("TIMEFRAME_M1", 1500),
     "M5": ("TIMEFRAME_M5", 5000),
     "M15": ("TIMEFRAME_M15", 8000),
     "H1": ("TIMEFRAME_H1", 4000),
@@ -118,6 +119,8 @@ class MetaTraderProvider:
         for timeframe, (constant_name, count) in REQUESTS.items():
             rates = mt5.copy_rates_from_pos(self.symbol, getattr(mt5, constant_name), 0, count)
             if rates is None or len(rates) == 0:
+                if timeframe == "M1":
+                    continue
                 code, message = mt5.last_error()
                 raise RuntimeError(f"No {timeframe} candles for {self.symbol} ({code}: {message}).")
             candles[timeframe] = [self._candle(row) for row in rates]

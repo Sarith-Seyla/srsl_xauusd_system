@@ -9,7 +9,8 @@
       <p v-if="error" class="banner error">{{ error }}</p>
       <p class="muted">{{ symbol }} · {{ source }}</p>
       <template v-if="timeframe !== 'S1'">
-        <p v-for="(line, index) in lesson" :key="index" class="muted">{{ line }}</p>
+        <p v-for="(line, index) in lesson" :key="'h4-' + index" class="muted">{{ line }}</p>
+        <p v-for="(line, index) in shortLesson" :key="'short-' + index" class="muted">{{ line }}</p>
       </template>
       <CandleChart :candles="candles" :lines="lines" :markers="markers" />
     </article>
@@ -30,7 +31,7 @@ import CandleChart from "../components/CandleChart.vue";
 import { useMarket } from "../stores/market";
 import type { Candle } from "../types";
 
-const frames = ["D1", "H4", "H1", "M15", "M5", "S1"];
+const frames = ["D1", "H4", "H1", "M15", "M5", "M1", "S1"];
 const timeframe = ref("H1");
 const candles = ref<Candle[]>([]);
 const source = ref("");
@@ -142,23 +143,61 @@ const lesson = computed(() => {
   return lines;
 });
 
+const shortLesson = computed(() => {
+  if (!["M15", "M5", "M1"].includes(timeframe.value)) return [];
+  const trade = report.value?.short_trade;
+  if (!trade) return [];
+  if (!trade.zone || !trade.name) return [trade.hide_reason || "No nearby 15-minute demand, supply, or fair value gap."];
+  const place = trade.place === "above" ? "Price is above this 15-minute zone" : trade.place === "below" ? "Price is below this 15-minute zone" : "Price is inside this 15-minute zone";
+  const lines = [`${trade.name} ${px(trade.zone.low)}–${px(trade.zone.high)}`, place];
+  if (trade.reclaim && trade.reclaim_time) {
+    lines.push(`M5 reclaim: closed back out ${ict(new Date(trade.reclaim_time * 1000).toISOString())}`);
+  } else {
+    lines.push("M5 reclaim: not yet");
+  }
+  if (timeframe.value === "M1") lines.push("1-minute chart shows the approach. The zone is the 15-minute location.");
+  if (trade.hide_reason) lines.push(trade.hide_reason);
+  return lines;
+});
+
 const lines = computed(() => {
   if (timeframe.value === "S1") return [];
+  const rows: { price: number; title: string; color: string }[] = [];
+  const showHigher = !["M5", "M1"].includes(timeframe.value);
   const zone = layer.value;
-  const plan = study.value;
-  if (!zone) return [];
-  const rows = [
-    { price: zone.low, title: `${zone.name} low`, color: "#e2b657" },
-    { price: zone.high, title: `${zone.name} high`, color: "#e2b657" },
-  ];
-  if (zone.edge != null && zone.edge !== zone.low && zone.edge !== zone.high) {
-    rows.push({ price: zone.edge, title: "15-minute edge", color: "#f3efe4" });
+  if (showHigher && zone) {
+    rows.push(
+      { price: zone.low, title: `${zone.name} low`, color: "#e2b657" },
+      { price: zone.high, title: `${zone.name} high`, color: "#e2b657" },
+    );
+    if (zone.edge != null && zone.edge !== zone.low && zone.edge !== zone.high) {
+      rows.push({ price: zone.edge, title: "15-minute edge", color: "#f3efe4" });
+    }
   }
-  if (!trading.value || !plan) return rows;
-  if (plan.stop) rows.push({ price: plan.stop, title: "Stop", color: "#e07a6a" });
-  for (const target of plan.targets || []) {
-    if (target.price && (target.name === "TP1" || target.name === "TP2")) {
-      rows.push({ price: target.price, title: target.name, color: "#8fb8d6" });
+  const trade = report.value?.short_trade;
+  const shortFrames = ["M15", "M5", "M1"];
+  if (trade?.zone && shortFrames.includes(timeframe.value)) {
+    const color = trade.direction === "bearish" ? "#e07a6a" : "#7dcea0";
+    rows.push(
+      { price: trade.zone.low, title: `${trade.name} low`, color },
+      { price: trade.zone.high, title: `${trade.name} high`, color },
+    );
+    if ((trade.signal === "BUY" || trade.signal === "SELL") && trade.stop != null) {
+      rows.push({ price: trade.stop, title: "Stop", color: "#e07a6a" });
+      for (const target of trade.targets || []) {
+        if (target.price && (target.name === "TP1" || target.name === "TP2")) {
+          rows.push({ price: target.price, title: target.name, color: "#8fb8d6" });
+        }
+      }
+    }
+  }
+  if (showHigher && trading.value) {
+    const plan = study.value;
+    if (plan?.stop) rows.push({ price: plan.stop, title: "Stop", color: "#e07a6a" });
+    for (const target of plan?.targets || []) {
+      if (target.price && (target.name === "TP1" || target.name === "TP2")) {
+        rows.push({ price: target.price, title: target.name, color: "#8fb8d6" });
+      }
     }
   }
   return rows;
@@ -166,15 +205,28 @@ const lines = computed(() => {
 
 const markers = computed(() => {
   if (timeframe.value === "S1") return [];
+  const marks: { time: number; text: string; color: string; position: "aboveBar" | "belowBar" }[] = [];
   const plan = study.value;
-  if (!plan?.confirmation || !plan.confirmation_time) return [];
-  const bearish = plan.direction === "bearish";
-  return [{
-    time: plan.confirmation_time,
-    text: "Reclaim",
-    color: "#e2b657",
-    position: bearish ? "aboveBar" as const : "belowBar" as const,
-  }];
+  if (plan?.confirmation && plan.confirmation_time && !["M5", "M1"].includes(timeframe.value)) {
+    const bearish = plan.direction === "bearish";
+    marks.push({
+      time: plan.confirmation_time,
+      text: "Reclaim",
+      color: "#e2b657",
+      position: bearish ? "aboveBar" : "belowBar",
+    });
+  }
+  const trade = report.value?.short_trade;
+  if (trade?.reclaim && trade.reclaim_time && ["M5", "M1", "M15"].includes(timeframe.value)) {
+    const bearish = trade.direction === "bearish";
+    marks.push({
+      time: trade.reclaim_time,
+      text: timeframe.value === "M1" ? "Trigger" : "M5 reclaim",
+      color: "#f3efe4",
+      position: bearish ? "aboveBar" : "belowBar",
+    });
+  }
+  return marks;
 });
 
 async function load() {

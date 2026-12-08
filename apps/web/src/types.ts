@@ -144,6 +144,21 @@ export interface Report {
     }[];
   };
   chart_read?: { pattern: string; location: string; volume: string; confirmation: string };
+  short_trade?: {
+    name: string | null;
+    basis: string | null;
+    direction: string | null;
+    zone: { low: number; high: number } | null;
+    place: "above" | "below" | "inside" | null;
+    reclaim: boolean;
+    reclaim_time: number | null;
+    signal: string;
+    reward_ratio: number | null;
+    score_note: string;
+    stop: number | null;
+    targets: Target[];
+    hide_reason: string | null;
+  };
   summary: string;
   disclaimer: string;
   explanation_source?: string;

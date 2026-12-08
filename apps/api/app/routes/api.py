@@ -22,7 +22,7 @@ from apps.api.app.services.runner import (
 )
 
 router = APIRouter(prefix="/api/v1")
-TIMEFRAMES = {"M5", "M15", "H1", "H4", "D1"}
+TIMEFRAMES = {"M1", "M5", "M15", "H1", "H4", "D1"}
 
 
 class PreferencePatch(BaseModel):
@@ -98,7 +98,7 @@ def quote(request: Request):
 @router.get("/market/xauusd/candles")
 def candles(request: Request, timeframe: str = "H1", limit: int = 300):
     if timeframe not in TIMEFRAMES:
-        raise HTTPException(status_code=422, detail="Timeframe must be D1, H4, H1, M15, or M5.")
+        raise HTTPException(status_code=422, detail="Timeframe must be D1, H4, H1, M15, M5, or M1.")
     limit = max(20, min(limit, 1500))
     state = _state(request)
     source = "MetaTrader"
