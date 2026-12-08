@@ -158,6 +158,19 @@ export interface Report {
     stop: number | null;
     targets: Target[];
     hide_reason: string | null;
+    demand?: {
+      name: string | null;
+      zone: { low: number; high: number } | null;
+      place: "above" | "below" | "inside" | null;
+      reclaim: boolean;
+      reclaim_time: number | null;
+      signal: string;
+      reward_ratio: number | null;
+      score_note: string;
+      stop: number | null;
+      targets: Target[];
+      hide_reason: string | null;
+    } | null;
   };
   summary: string;
   disclaimer: string;

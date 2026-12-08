@@ -159,6 +159,18 @@ const shortLesson = computed(() => {
   }
   if (timeframe.value === "M1") lines.push("1-minute chart shows the approach. The zone is the 15-minute location.");
   if (trade.hide_reason) lines.push(trade.hide_reason);
+  const demand = trade.demand;
+  if (demand?.zone && (demand.zone.low !== trade.zone.low || demand.zone.high !== trade.zone.high)) {
+    const where = demand.place === "above" ? "Price is above this demand" : demand.place === "inside" ? "Price is inside this demand" : "Price is below this demand";
+    lines.push(`M15 demand ${px(demand.zone.low)}–${px(demand.zone.high)}`);
+    lines.push(where);
+    if (demand.reclaim && demand.reclaim_time) {
+      lines.push(`M5 reclaim: closed back above the demand ${ict(new Date(demand.reclaim_time * 1000).toISOString())}`);
+    } else {
+      lines.push("M5 reclaim: not yet");
+    }
+    if (demand.hide_reason) lines.push(demand.hide_reason);
+  }
   return lines;
 });
 
@@ -189,6 +201,21 @@ const lines = computed(() => {
       for (const target of trade.targets || []) {
         if (target.price && (target.name === "TP1" || target.name === "TP2")) {
           rows.push({ price: target.price, title: target.name, color: "#8fb8d6" });
+        }
+      }
+    }
+    const demand = trade.demand;
+    if (demand?.zone && (demand.zone.low !== trade.zone.low || demand.zone.high !== trade.zone.high)) {
+      rows.push(
+        { price: demand.zone.low, title: "M15 demand low", color: "#7dcea0" },
+        { price: demand.zone.high, title: "M15 demand high", color: "#7dcea0" },
+      );
+      if (demand.signal === "BUY" && demand.stop != null) {
+        rows.push({ price: demand.stop, title: "Stop", color: "#e07a6a" });
+        for (const target of demand.targets || []) {
+          if (target.price && (target.name === "TP1" || target.name === "TP2")) {
+            rows.push({ price: target.price, title: target.name, color: "#8fb8d6" });
+          }
         }
       }
     }
@@ -226,6 +253,15 @@ const markers = computed(() => {
       text: timeframe.value === "M1" ? "Trigger" : "M5 reclaim",
       color: "#f3efe4",
       position: bearish ? "aboveBar" : "belowBar",
+    });
+  }
+  const demand = trade?.demand;
+  if (demand?.reclaim && demand.reclaim_time && demand.reclaim_time !== trade?.reclaim_time && ["M5", "M1", "M15"].includes(timeframe.value)) {
+    marks.push({
+      time: demand.reclaim_time,
+      text: "M5 reclaim",
+      color: "#7dcea0",
+      position: "belowBar",
     });
   }
   return marks;
