@@ -1,15 +1,16 @@
 <template>
   <section class="grid two">
     <article class="card">
-      <h2>Calendar</h2>
-      <p class="muted">{{ calendar.summary || "Run an analysis to load the calendar." }}</p>
-      <p class="muted">{{ calendar.status === "available" ? `Risk ${calendar.risk || "unknown"}.` : "The calendar feed is unavailable, so no events are listed." }}</p>
+      <h2>Forex calendar</h2>
+      <p v-if="calendar.status !== 'available'" class="muted">{{ calendar.error || "The forex calendar feed failed, so no events are listed." }}</p>
+      <p v-else-if="!today.length" class="muted">The feed returned no USD events for today in Asia/Bangkok.</p>
       <table v-if="calendar.events?.length">
-        <thead><tr><th>Event</th><th>When (ICT)</th><th>Impact</th><th>Actual / forecast / previous</th></tr></thead>
+        <thead><tr><th>Time (Asia/Bangkok)</th><th>Currency</th><th>Event</th><th>Impact</th><th>Actual / forecast / previous</th></tr></thead>
         <tbody>
           <tr v-for="event in calendar.events" :key="event.time + event.name">
+            <td>{{ bangkok(event.time) }}<br><span class="muted">{{ countdown(event.countdown_minutes) }}</span></td>
+            <td>{{ event.currency || "USD" }}</td>
             <td>{{ event.name }}</td>
-            <td>{{ ict(event.time) }}<br><span class="muted">{{ countdown(event.countdown_minutes) }}</span></td>
             <td>{{ event.impact }}</td>
             <td>{{ event.actual || "—" }} / {{ event.forecast || "—" }} / {{ event.previous || "—" }}</td>
           </tr>
@@ -30,14 +31,38 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { request } from "../api";
-import { ict } from "../format";
 import type { CalendarEvent } from "../types";
 
-const calendar = ref<{ summary?: string; risk?: string; status?: string; events?: CalendarEvent[] }>({});
+const calendar = ref<{ summary?: string; risk?: string; status?: string; error?: string | null; events?: CalendarEvent[] }>({});
 const news = ref<{ note?: string; articles?: { title: string; url: string; published?: string }[] }>({});
 const articles = ref<{ title: string; url: string; published?: string }[]>([]);
+
+function bangkok(value?: string) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Bangkok",
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
+}
+
+const today = computed(() => {
+  const events = calendar.value.events || [];
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  return events.filter((event) => {
+    const when = new Date(event.time);
+    if (Number.isNaN(when.getTime())) return false;
+    const local = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit" }).format(when);
+    return local === day;
+  });
+});
 
 function countdown(minutes?: number) {
   if (minutes === undefined || minutes === null) return "";

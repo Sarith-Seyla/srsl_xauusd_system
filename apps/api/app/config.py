@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     display_timezone: str = "Asia/Phnom_Penh"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080"
     news_rss_url: str = ""
-    calendar_url: str = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+    calendar_url: str = "https://showmytrades.com/api/public/calendar/v1?currency=USD&impact=high,medium,low&days=7"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

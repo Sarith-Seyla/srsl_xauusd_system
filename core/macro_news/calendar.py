@@ -5,66 +5,74 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-USD_WORDS = (
-    "cpi",
-    "pce",
-    "nfp",
-    "nonfarm",
-    "payroll",
-    "unemployment",
-    "fomc",
-    "fed",
-    "powell",
-    "gdp",
-    "retail sales",
-    "ism",
-    "pmi",
-    "claims",
-    "inflation",
-    "interest rate",
-)
+PUBLIC_FOREX_CALENDAR = "https://showmytrades.com/api/public/calendar/v1?currency=USD&impact=high,medium,low&days=7"
 
 
 def fetch_calendar(url: str) -> dict:
-    if not url:
-        return {"status": "unavailable", "events": [], "sources": [], "error": "No calendar URL configured."}
+    """USD events from a public forex calendar. CPI, NFP, FOMC, and rate decisions are included when the week has them."""
+    primary = url or PUBLIC_FOREX_CALENDAR
+    loaded = _load(primary)
+    if loaded.get("status") != "available" and primary != PUBLIC_FOREX_CALENDAR:
+        fallback = _load(PUBLIC_FOREX_CALENDAR)
+        if fallback.get("status") == "available":
+            return fallback
+    return loaded
+
+
+def _load(url: str) -> dict:
     try:
-        response = httpx.get(url, timeout=20, headers={"User-Agent": "xauusd-ai-analyst/1.0"})
+        response = httpx.get(url, timeout=20, headers={"User-Agent": "xauusd-ai-analyst/1.0", "Accept": "application/json"})
         response.raise_for_status()
         payload = response.json()
     except Exception as exc:
-        return {"status": "unavailable", "events": [], "sources": [{"name": "calendar", "url": url}], "error": str(exc)}
+        detail = str(exc).splitlines()[0][:180]
+        return {"status": "unavailable", "events": [], "sources": [{"name": "forex calendar", "url": url}], "error": f"The forex calendar feed failed. {detail}"}
+    events = _events(payload, url)
+    return {
+        "status": "available",
+        "events": events,
+        "sources": [{"name": "Public USD forex calendar", "url": url, "note": "USD releases, including CPI, NFP, FOMC, and rate decisions when scheduled."}],
+        "error": None,
+    }
+
+
+def _events(payload, url: str) -> list[dict]:
+    rows = payload.get("events") if isinstance(payload, dict) else payload
+    if not isinstance(rows, list):
+        return []
     events = []
-    for item in payload if isinstance(payload, list) else []:
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
         name = item.get("title") or item.get("name") or ""
         currency = (item.get("country") or item.get("currency") or "").upper()
         if currency != "USD":
             continue
-        if not any(word in name.lower() for word in USD_WORDS):
-            continue
         when = _parse_time(item.get("date") or item.get("time"))
         if when is None:
             continue
-        impact = str(item.get("impact") or "unknown").lower()
         events.append(
             {
                 "name": name,
                 "currency": "USD",
-                "impact": impact,
+                "impact": str(item.get("impact") or "unknown").lower(),
                 "time": when,
-                "forecast": item.get("forecast") or None,
-                "previous": item.get("previous") or None,
-                "actual": item.get("actual") or None,
-                "source": "Forex Factory calendar mirror",
+                "forecast": _blank(item.get("forecast")),
+                "previous": _blank(item.get("previous")),
+                "actual": _blank(item.get("actual")),
+                "source": "Public USD forex calendar",
                 "url": url,
             }
         )
-    return {
-        "status": "available",
-        "events": events,
-        "sources": [{"name": "Forex Factory calendar mirror", "url": url, "note": "Filtered to selected USD events."}],
-        "error": None,
-    }
+    events.sort(key=lambda item: item["time"])
+    return events
+
+
+def _blank(value):
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
 
 
 def _parse_time(value):

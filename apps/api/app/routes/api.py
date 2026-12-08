@@ -181,14 +181,30 @@ def levels(request: Request):
 
 @router.get("/calendar")
 def calendar(request: Request):
-    report = latest_report(_state(request))
-    macro = (report or {}).get("macro") or {}
+    from datetime import datetime, timezone
+
+    from core.macro_news.calendar import fetch_calendar
+
+    payload = fetch_calendar(_state(request).settings.calendar_url)
+    now = datetime.now(timezone.utc)
+    events = []
+    for event in payload.get("events") or []:
+        when = event.get("time")
+        if hasattr(when, "isoformat"):
+            stamp = when
+            event = {**event, "time": stamp.isoformat()}
+        else:
+            stamp = None
+        if stamp is not None:
+            event["countdown_minutes"] = int((stamp - now).total_seconds() // 60)
+        events.append(event)
     return {
-        "status": macro.get("status", _state(request).status.get("calendar_status") or "unknown"),
-        "events": macro.get("events") or [],
-        "summary": macro.get("summary"),
-        "risk": macro.get("risk"),
-        "sources": macro.get("sources") or [],
+        "status": payload.get("status"),
+        "events": events,
+        "summary": None,
+        "risk": None,
+        "sources": payload.get("sources") or [],
+        "error": payload.get("error"),
     }
 
 
