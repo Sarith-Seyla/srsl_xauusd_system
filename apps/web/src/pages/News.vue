@@ -3,7 +3,7 @@
     <article class="card">
       <h2>Calendar</h2>
       <p class="muted">{{ calendar.summary || "Run an analysis to load the calendar." }}</p>
-      <p>Risk: {{ calendar.risk || "unknown" }} · {{ calendar.status }}</p>
+      <p class="muted">{{ calendar.status === "available" ? `Risk ${calendar.risk || "unknown"}.` : "The calendar feed is unavailable, so no events are listed." }}</p>
       <table v-if="calendar.events?.length">
         <thead><tr><th>Event</th><th>When (ICT)</th><th>Impact</th><th>Actual / forecast / previous</th></tr></thead>
         <tbody>
@@ -46,8 +46,12 @@ function countdown(minutes?: number) {
 }
 
 onMounted(async () => {
-  calendar.value = await request("/api/v1/calendar");
-  news.value = await request("/api/v1/news");
-  articles.value = news.value.articles || [];
+  try {
+    calendar.value = await request("/api/v1/calendar");
+    news.value = await request("/api/v1/news");
+    articles.value = news.value.articles || [];
+  } catch (reason) {
+    news.value = { note: reason instanceof Error ? reason.message : "News and calendar could not be loaded." };
+  }
 });
 </script>

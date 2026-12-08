@@ -6,8 +6,8 @@
       <div class="row"><span>Saved analyses</span><strong>{{ health.snapshots }}</strong></div>
       <div class="row"><span>Scheduler</span><strong>{{ health.scheduler ? `every ${health.interval_seconds}s` : "off" }}</strong></div>
       <div class="row"><span>Provider</span><strong>{{ health.market_provider }}</strong></div>
-      <div class="row"><span>Last fetch</span><strong>{{ health.status.last_fetch || "—" }}</strong></div>
-      <div class="row"><span>Last analysis</span><strong>{{ health.status.last_success || "—" }}</strong></div>
+      <div class="row"><span>Last fetch</span><strong>{{ stamp(health.status.last_fetch) }}</strong></div>
+      <div class="row"><span>Last analysis</span><strong>{{ stamp(health.status.last_success) }}</strong></div>
       <div class="row"><span>Last state</span><strong>{{ health.status.last_state || "—" }} / {{ health.status.last_score ?? "—" }}</strong></div>
       <div class="row"><span>Calendar</span><strong>{{ health.status.calendar_status || "—" }}</strong></div>
       <div class="row"><span>News</span><strong>{{ health.status.news_status || "—" }}</strong></div>
@@ -35,8 +35,21 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { request } from "../api";
+import { ict } from "../format";
 
-const health = ref<any>(null);
+const health = ref<{
+  database_ok?: boolean;
+  snapshots?: number;
+  scheduler?: boolean;
+  interval_seconds?: number;
+  market_provider?: string;
+  status?: { last_fetch?: string | null; last_success?: string | null; last_state?: string | null; last_score?: number | null; calendar_status?: string | null; news_status?: string | null; last_error?: string | null };
+} | null>(null);
+function stamp(value?: string | null) {
+  if (!value) return "—";
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? value : ict(value);
+}
 const models = ref<{ statement?: string; models?: { id: string; status: string; note: string }[] }>({});
 
 onMounted(async () => {

@@ -71,6 +71,7 @@ const ScenarioBlock = defineComponent({
       return h("div", [
         h("div", { class: "row" }, [h("span", "Zone"), h("strong", zone)]),
         h("div", { class: "row" }, [h("span", "Stop"), h("strong", px(scenario.stop))]),
+        h("p", (scenario.targets || []).filter((item) => item.price != null).map((item) => `${item.name} ${px(item.price)}`).join(" · ") || "No targets"),
         h("p", scenario.trigger || ""),
         h("p", { class: "muted" }, scenario.confirmation_detail || ""),
         h("p", { class: "muted" }, scenario.invalidation || ""),

@@ -21,6 +21,7 @@
         <button class="primary" type="submit">Save zone</button>
       </form>
       <p v-if="message" class="muted">{{ message }}</p>
+      <p v-if="zones.length" class="muted">Watching {{ zones.map((zone) => `${zone.label || "Zone"} ${zone.low}–${zone.high}`).join(", ") }}.</p>
       <button class="ghost" @click="testTelegram">Send Telegram test</button>
       <p class="muted">A test message contains no prices and no setup.</p>
     </article>
@@ -37,16 +38,22 @@ const low = ref<number | null>(null);
 const high = ref<number | null>(null);
 const label = ref("Watch");
 const message = ref("");
+const zones = ref<{ low: number; high: number; label?: string }[]>([]);
 
 async function load() {
-  const body = await request<{ items: typeof items.value }>("/api/v1/alerts");
-  items.value = body.items;
+  const [alerts, settings] = await Promise.all([
+    request<{ items: typeof items.value }>("/api/v1/alerts"),
+    request<{ preferences?: { price_zones?: { low: number; high: number; label?: string }[] } }>("/api/v1/settings"),
+  ]);
+  items.value = alerts.items;
+  zones.value = settings.preferences?.price_zones || [];
 }
 
 async function addZone() {
   if (low.value == null || high.value == null) return;
   await request("/api/v1/alerts", { method: "POST", body: JSON.stringify({ low: low.value, high: high.value, label: label.value }) });
   message.value = "Zone saved. The next analysis checks whether price is inside it.";
+  await load();
 }
 
 async function testTelegram() {

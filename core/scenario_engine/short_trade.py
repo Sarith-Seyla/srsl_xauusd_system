@@ -16,12 +16,22 @@ def build_short_trade(last_price: float, atr: float | None, m15: list[Candle], m
     empty = _empty("No nearby 15-minute demand, supply, or fair value gap.")
     if atr is None or atr <= 0 or not m15:
         return empty
-    zone, others = _nearby_zone(m15, last_price, float(atr))
-    demand = _demand_under(m15, last_price, float(atr), m5)
-    if zone is None and demand is None:
+    demand_zone = _nearest(_demand_candidates(m15), last_price, float(atr), under=True)
+    supply_zone = _nearest(_supply_candidates(m15), last_price, float(atr), under=False)
+    if demand_zone and supply_zone and _overlaps_most(demand_zone, supply_zone):
+        supply_zone = _nearest(_supply_candidates(m15), last_price, float(atr), under=False, blocked=demand_zone)
+    if demand_zone is None and supply_zone is None:
         return empty
-    plan = _plan(zone, others, m5, last_price, float(atr)) if zone is not None else dict(empty)
-    plan["demand"] = demand
+    if supply_zone is not None:
+        plan = _plan(supply_zone, [], m5, last_price, float(atr))
+    else:
+        plan = dict(empty)
+        plan["hide_reason"] = "No 15-minute supply above price."
+        plan["name"] = None
+        plan["zone"] = None
+    plan["demand"] = _plan(demand_zone, [], m5, last_price, float(atr)) if demand_zone else None
+    if plan["demand"] is not None:
+        plan["demand"]["name"] = "M15 demand"
     return plan
 
 
@@ -116,25 +126,35 @@ def _plan(zone: dict, others: list[dict], m5: list[Candle], last_price: float, a
     }
 
 
-def _demand_under(candles: list[Candle], last_price: float, atr: float, m5: list[Candle]) -> dict | None:
-    """Nearest 15-minute demand, or bullish fair value gap, sitting under the current price."""
+def _overlaps_most(left: dict, right: dict) -> bool:
+    """True when the shared prices cover most of the smaller zone."""
+    low = max(left["low"], right["low"])
+    high = min(left["high"], right["high"])
+    if high <= low:
+        return False
+    shared = high - low
+    smaller = min(left["high"] - left["low"], right["high"] - right["low"])
+    return smaller > 0 and shared / smaller >= 0.5
+
+
+def _nearest(candidates: list[dict], last_price: float, atr: float, under: bool, blocked: dict | None = None) -> dict | None:
     ranked = []
-    for item in _demand_candidates(candles):
+    for item in candidates:
         low, high = item["low"], item["high"]
-        if high > last_price:
+        if under and high > last_price:
             continue
-        distance = last_price - high
+        if not under and low < last_price:
+            continue
+        if blocked and _overlaps_most(item, blocked):
+            continue
+        distance = (last_price - high) if under else (low - last_price)
         if distance > atr * 3:
             continue
-        ranked.append((distance, 0 if item["basis"] == "m15_demand" else 1, item))
+        ranked.append((distance, 0 if item["basis"] in {"m15_demand", "m15_supply"} else 1, item))
     if not ranked:
         return None
-    ranked.sort(key=lambda item: (item[0], item[1]))
-    zone = ranked[0][2]
-    others = [{"price": item[2]["high"], "label": item[2]["name"]} for item in ranked[1:]]
-    plan = _plan(zone, others, m5, last_price, atr)
-    plan["name"] = "M15 demand"
-    return plan
+    ranked.sort(key=lambda row: (row[0], row[1]))
+    return ranked[0][2]
 
 
 def _demand_candidates(candles: list[Candle]) -> list[dict]:
@@ -160,6 +180,39 @@ def _demand_candidates(candles: list[Candle]) -> list[dict]:
                     "high": price(candle.high),
                 })
                 break
+    return found
+
+
+def _supply_candidates(candles: list[Candle]) -> list[dict]:
+    found = []
+    for gap in fair_value_gaps(candles, limit=24):
+        if gap.get("type") != "bearish_fvg":
+            continue
+        low, high = gap.get("price_low"), gap.get("price_high")
+        if low is None or high is None or float(high) - float(low) < 0.5:
+            continue
+        found.append({"name": "M15 supply", "basis": "m15_supply", "direction": "bearish", "low": price(low), "high": price(high)})
+    recent = candles[-80:]
+    for index, candle in enumerate(recent[:-1]):
+        if candle.close <= candle.open:
+            continue
+        for later in recent[index + 1 : index + 8]:
+            if later.close < candle.low and candle.high - candle.low >= 0.5:
+                found.append({
+                    "name": "M15 supply",
+                    "basis": "m15_supply",
+                    "direction": "bearish",
+                    "low": price(candle.low),
+                    "high": price(candle.high),
+                })
+                break
+    for block in order_blocks(candles, swings(candles), limit=4):
+        if block.get("type") != "bearish_order_block":
+            continue
+        low, high = block.get("price_low"), block.get("price_high")
+        if low is None or high is None:
+            continue
+        found.append({"name": "M15 supply", "basis": "m15_supply", "direction": "bearish", "low": price(low), "high": price(high)})
     return found
 
 

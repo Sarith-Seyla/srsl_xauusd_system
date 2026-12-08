@@ -1,15 +1,16 @@
 <template>
   <section class="card">
     <h2>Saved reports</h2>
+    <p v-if="!items.length" class="muted">No saved reports yet.</p>
     <table>
       <thead>
-        <tr><th></th><th>Time (ICT)</th><th>State</th><th>Bias</th><th>Score</th><th>Price</th><th>Data</th></tr>
+        <tr><th>Compare</th><th>Time (ICT)</th><th>State</th><th>Bias</th><th>Score</th><th>Price</th><th>Data</th></tr>
       </thead>
       <tbody>
         <tr v-for="item in items" :key="item.id">
           <td><input type="checkbox" :checked="selected.includes(item.id)" @change="toggle(item.id)" /></td>
           <td><a :href="`/api/v1/analysis/${item.id}`" target="_blank">{{ ict(item.created_at) }}</a></td>
-          <td>{{ item.state }}</td>
+          <td>{{ item.state.replaceAll("_", " ") }}</td>
           <td>{{ item.bias }}</td>
           <td>{{ item.score }}</td>
           <td>{{ px(item.price) }}</td>

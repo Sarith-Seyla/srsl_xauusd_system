@@ -124,54 +124,35 @@ const lesson = computed(() => {
   const plan = study.value;
   if (!zone) return ["No 4-hour demand, supply, or fair value gap on this report."];
   const last = market.tick?.last ?? report.value?.quote.last;
-  const place = last == null
-    ? "Price position is unavailable"
-    : last < zone.low
-      ? "Price is below this zone"
-      : last > zone.high
-        ? "Price is above this zone"
-        : "Price is inside this zone";
-  const lines = [`${zone.name} ${px(zone.low)}–${px(zone.high)}`];
-  if (!zone.published) lines.push("Not close enough to publish an entry.");
-  if (zone.edge != null) lines.push(`15-minute edge ${px(zone.edge)}`);
-  lines.push(place);
-  if (plan?.confirmation && plan.confirmation_time) {
-    lines.push(`15-minute reclaim: closed back out ${ict(new Date(plan.confirmation_time * 1000).toISOString())}`);
-  } else {
-    lines.push("15-minute reclaim: not yet");
-  }
-  const ratio = report.value?.recommendation.reward_ratio;
-  if (ratio != null && ratio < 2) lines.push(`Plan hidden: reward is 1:${ratio.toFixed(2)}, under 1:2.`);
-  return lines;
+  const place = last == null ? "price position unavailable" : last < zone.low ? "price is below" : last > zone.high ? "price is above" : "price is inside";
+  const edge = zone.edge != null ? ` · 15-minute edge ${px(zone.edge)}` : "";
+  const reclaim = plan?.confirmation && plan.confirmation_time
+    ? `15-minute reclaim ${ict(new Date(plan.confirmation_time * 1000).toISOString())}`
+    : "15-minute reclaim not yet";
+  const far = zone.published ? "" : " · not close enough to publish";
+  return [`${zone.name} ${px(zone.low)}–${px(zone.high)}${edge} · ${place} · ${reclaim}${far}`];
 });
+
+function sideNote(title: "Buy" | "Sell", side: { zone?: { low: number; high: number } | null; name?: string | null; reclaim?: boolean; reclaim_time?: number | null; reward_ratio?: number | null; signal?: string } | null | undefined) {
+  const label = title === "Buy" ? "M15 demand" : "M15 supply";
+  if (!side?.zone) return `${title}: no ${label} ${title === "Buy" ? "under" : "above"} price.`;
+  const reclaim = side.reclaim && side.reclaim_time
+    ? `M5 reclaim ${title === "Buy" ? "closed back above" : "closed back out"} ${ict(new Date(side.reclaim_time * 1000).toISOString())}`
+    : "M5 reclaim not yet";
+  const reward = side.reward_ratio != null && side.reward_ratio < 2
+    ? `plan hidden, reward 1:${side.reward_ratio.toFixed(2)}`
+    : side.signal === "BUY" || side.signal === "SELL"
+      ? `reward 1:${Number(side.reward_ratio).toFixed(2)}`
+      : "";
+  return [`${title}: ${label} ${px(side.zone.low)}–${px(side.zone.high)}`, reclaim, reward].filter(Boolean).join(" · ");
+}
 
 const shortLesson = computed(() => {
   if (!["M15", "M5", "M1"].includes(timeframe.value)) return [];
   const trade = report.value?.short_trade;
   if (!trade) return [];
-  if (!trade.zone || !trade.name) return [trade.hide_reason || "No nearby 15-minute demand, supply, or fair value gap."];
-  const place = trade.place === "above" ? "Price is above this 15-minute zone" : trade.place === "below" ? "Price is below this 15-minute zone" : "Price is inside this 15-minute zone";
-  const lines = [`${trade.name} ${px(trade.zone.low)}–${px(trade.zone.high)}`, place];
-  if (trade.reclaim && trade.reclaim_time) {
-    lines.push(`M5 reclaim: closed back out ${ict(new Date(trade.reclaim_time * 1000).toISOString())}`);
-  } else {
-    lines.push("M5 reclaim: not yet");
-  }
-  if (timeframe.value === "M1") lines.push("1-minute chart shows the approach. The zone is the 15-minute location.");
-  if (trade.hide_reason) lines.push(trade.hide_reason);
-  const demand = trade.demand;
-  if (demand?.zone && (demand.zone.low !== trade.zone.low || demand.zone.high !== trade.zone.high)) {
-    const where = demand.place === "above" ? "Price is above this demand" : demand.place === "inside" ? "Price is inside this demand" : "Price is below this demand";
-    lines.push(`M15 demand ${px(demand.zone.low)}–${px(demand.zone.high)}`);
-    lines.push(where);
-    if (demand.reclaim && demand.reclaim_time) {
-      lines.push(`M5 reclaim: closed back above the demand ${ict(new Date(demand.reclaim_time * 1000).toISOString())}`);
-    } else {
-      lines.push("M5 reclaim: not yet");
-    }
-    if (demand.hide_reason) lines.push(demand.hide_reason);
-  }
-  return lines;
+  const sell = trade.direction === "bearish" ? trade : null;
+  return [sideNote("Buy", trade.demand), sideNote("Sell", sell)];
 });
 
 const lines = computed(() => {

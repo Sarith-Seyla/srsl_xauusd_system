@@ -57,8 +57,8 @@
         <table>
           <thead>
             <tr>
-              <th>Time</th><th></th><th>Entry</th><th>SL</th>
-              <th>TP1</th><th>TP2</th><th>TP3</th><th>Closed</th><th></th>
+              <th>Time</th><th>Side</th><th>Entry</th><th>SL</th>
+              <th>TP1</th><th>TP2</th><th>TP3</th><th>Closed</th><th>Result</th>
             </tr>
           </thead>
           <tbody>
@@ -206,7 +206,12 @@ const firstClose = computed(() => {
   }
   return "";
 });
-const headline = computed(() => firstClose.value || `${report.value?.signal?.late ? "LATE" : report.value?.signal?.side} · ${entryMatch.value}`);
+const headline = computed(() => {
+  if (firstClose.value) return firstClose.value;
+  const side = report.value?.signal?.late ? "LATE" : report.value?.signal?.side || "WAIT";
+  if (side === "WAIT") return `WAIT · ${report.value?.recommendation.state_reason || "No published entry"}`;
+  return `${side} · ${entryMatch.value}`;
+});
 const liveHit = (price: number | null) => {
   const direction = report.value?.recommendation.direction;
   if (price == null || (direction !== "bearish" && direction !== "bullish")) return false;

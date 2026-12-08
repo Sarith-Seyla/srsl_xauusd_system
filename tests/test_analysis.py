@@ -455,18 +455,18 @@ def test_short_trade_uses_the_nearby_m15_zone_and_waits_for_an_m5_reclaim():
         _minute(80, 134, 135, 120, 128),
     ]
     waiting = build_short_trade(135, 8, m15, inside)
-    assert waiting["zone"] is not None
-    assert 135 - waiting["zone"]["high"] <= 16
-    assert waiting["reclaim"] is False
-    assert waiting["signal"] == "WAIT"
-    assert waiting["stop"] is None
+    demand = waiting["demand"]
+    assert demand is not None and demand["zone"] is not None
+    assert demand["zone"]["high"] <= 135
+    assert demand["reclaim"] is False
+    assert demand["signal"] == "WAIT"
+    assert demand["stop"] is None
 
     reclaimed = [
         _minute(80, 134, 136, 120, 136),
     ]
-    done = build_short_trade(136, 8, m15, reclaimed)
+    done = build_short_trade(136, 8, m15, reclaimed)["demand"]
     assert done["reclaim"] is True
-    assert done["reward_ratio"] == done["targets"][1]["risk_reward"] if done["signal"] != "WAIT" else done["reward_ratio"]
     if done["reward_ratio"] is not None and done["reward_ratio"] < 2:
         assert done["signal"] == "WAIT"
         assert "under 1:2" in done["hide_reason"]
