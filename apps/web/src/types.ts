@@ -22,6 +22,9 @@ export interface Scenario {
   zone_status?: string;
   distance_from_price?: number | null;
   entry_basis?: string | null;
+  entry_refined?: boolean;
+  h4_zone?: { low: number; high: number } | null;
+  refined_edge?: number | null;
 }
 
 export interface Report {
@@ -80,6 +83,7 @@ export interface Report {
     invalidation: string[];
     uncertainty: string;
     trigger: string;
+    reward_ratio?: number | null;
     entry_match?: { status: string; eta: string | null; minutes: number | null; detail: string };
     held_until?: string | null;
   };

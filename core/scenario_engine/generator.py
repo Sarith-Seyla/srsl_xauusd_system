@@ -38,7 +38,7 @@ def build_scenario(
 ) -> dict:
     if atr is None or atr <= 0:
         return _empty(direction, "ATR is unavailable, so no stop distance is proposed.")
-    zone, basis, refined = select_entry_zone(direction, last_price, atr, zones, swings, ema50, h4)
+    zone, basis, refined, source, edge = select_entry_zone(direction, last_price, atr, zones, swings, ema50, h4)
     if zone is None:
         return _empty(direction, "No 4-hour demand, supply, or fair-value gap is close enough to publish an entry.")
     low = price(min(zone["low"], zone["high"]))
@@ -88,6 +88,8 @@ def build_scenario(
         "entry_reference": entry,
         "entry_basis": basis,
         "entry_refined": refined,
+        "h4_zone": {"low": price(source["low"]), "high": price(source["high"])} if source else None,
+        "refined_edge": price(edge) if edge is not None else None,
         "stop": stop,
         "stop_rationale": (
             f"M15 stop. ATR is {atr:.2f}. It sits 0.6 ATR beyond the zone and beyond the nearest M15 swing, "
@@ -114,12 +116,14 @@ def select_entry_zone(direction, last_price, atr, zones, swings, ema50, h4):
     del ema50
     pattern = _pattern_zone(direction, last_price, atr, h4 or {})
     if not pattern:
-        return None, None, False
+        return None, None, False, None, None
     zone, basis = pattern
+    source = {"low": zone["low"], "high": zone["high"]}
     refined = _refine_edge(direction, last_price, zone, zones, swings)
     if refined:
-        return refined, basis, True
-    return zone, basis, False
+        edge = refined["high"] if direction == "bullish" else refined["low"]
+        return refined, basis, True, source, edge
+    return zone, basis, False, source, None
 
 
 def _pattern_zone(direction, last_price, atr, h4):
@@ -360,6 +364,9 @@ def _empty(direction: str, reason: str) -> dict:
         "entry_zone": None,
         "entry_reference": None,
         "entry_basis": None,
+        "entry_refined": False,
+        "h4_zone": None,
+        "refined_edge": None,
         "stop": None,
         "stop_rationale": reason,
         "targets": [

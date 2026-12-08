@@ -357,6 +357,8 @@ def test_h4_demand_is_preferred_and_a_fifteen_minute_cluster_only_refines_it():
     )
     assert scenario["entry_basis"] == "h4_demand"
     assert scenario["entry_refined"] is True
+    assert scenario["h4_zone"] == {"low": 90.0, "high": 96.0}
+    assert scenario["refined_edge"] == 95.0
     assert scenario["entry_zone"]["low"] == 90.0
     assert scenario["entry_zone"]["high"] == 95.0
 
@@ -375,6 +377,8 @@ def test_h4_demand_is_preferred_and_a_fifteen_minute_cluster_only_refines_it():
     )
     assert untouched["entry_basis"] == "h4_demand"
     assert untouched["entry_refined"] is False
+    assert untouched["h4_zone"] == {"low": 90.0, "high": 96.0}
+    assert untouched["refined_edge"] is None
     assert untouched["entry_zone"] == {"low": 90.0, "high": 96.0}
 
 

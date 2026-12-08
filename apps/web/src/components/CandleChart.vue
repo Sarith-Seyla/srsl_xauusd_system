@@ -41,6 +41,22 @@ function render() {
     }),
   );
   const times = new Set(props.candles.map((candle) => candle.time));
+  const guidePrices = (props.lines || []).map((line) => line.price).filter((price) => Number.isFinite(price));
+  series.applyOptions({
+    autoscaleInfoProvider: (original) => {
+      const base = original();
+      if (!guidePrices.length) return base;
+      const low = Math.min(...guidePrices);
+      const high = Math.max(...guidePrices);
+      if (!base?.priceRange) return { priceRange: { minValue: low, maxValue: high } };
+      return {
+        priceRange: {
+          minValue: Math.min(base.priceRange.minValue, low),
+          maxValue: Math.max(base.priceRange.maxValue, high),
+        },
+      };
+    },
+  });
   series.setMarkers(
     (props.markers || [])
       .filter((marker) => times.has(marker.time))

@@ -8,7 +8,9 @@
       </div>
       <p v-if="error" class="banner error">{{ error }}</p>
       <p class="muted">{{ symbol }} · {{ source }}</p>
-      <p class="muted">{{ entryMatch }}</p>
+      <template v-if="timeframe !== 'S1'">
+        <p v-for="(line, index) in lesson" :key="index" class="muted">{{ line }}</p>
+      </template>
       <CandleChart :candles="candles" :lines="lines" :markers="markers" />
     </article>
     <div class="grid four">
@@ -22,7 +24,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { ict } from "../format";
+import { ict, px } from "../format";
 import { request } from "../api";
 import CandleChart from "../components/CandleChart.vue";
 import { useMarket } from "../stores/market";
@@ -47,22 +49,112 @@ const reads = computed(() => {
     { label: "Confirmation · M15", text: brief(read?.confirmation) },
   ];
 });
-const scenario = computed(() => {
+const study = computed(() => {
   const current = report.value;
-  if (!current?.recommendation.entry_zone) return null;
+  if (!current) return null;
   const side = current.recommendation.direction;
   if (side === "bearish") return current.scenarios.bearish;
   if (side === "bullish") return current.scenarios.bullish;
   return null;
 });
+const trading = computed(() => {
+  const side = report.value?.signal?.side;
+  return side === "BUY" || side === "SELL";
+});
+const zoneNames: Record<string, string> = {
+  h4_demand: "4-hour demand",
+  h4_supply: "4-hour supply",
+  h4_fvg: "4-hour fair value gap",
+};
+
+const levelNames: Record<string, string> = {
+  bullish_order_block: "4-hour demand",
+  bearish_order_block: "4-hour supply",
+  bullish_fvg: "4-hour fair value gap",
+  bearish_fvg: "4-hour fair value gap",
+};
+
+const layer = computed(() => {
+  const current = report.value;
+  const plan = study.value;
+  const chosen = plan?.h4_zone || (plan?.entry_basis ? plan.entry_zone : null);
+  if (chosen && plan?.entry_basis) {
+    return {
+      name: zoneNames[plan.entry_basis] || "4-hour zone",
+      low: chosen.low,
+      high: chosen.high,
+      edge: plan.refined_edge ?? null,
+      published: true,
+    };
+  }
+  if (!current) return null;
+  const bullish = current.recommendation.direction !== "bearish";
+  const kinds = bullish
+    ? ["bullish_order_block", "bullish_fvg"]
+    : ["bearish_order_block", "bearish_fvg"];
+  const last = current.quote.last;
+  const candidates = (current.levels || []).filter((level) => {
+    if (level.timeframe !== "H4" || level.price_low == null || level.price_high == null) return false;
+    if (!kinds.includes(level.type || "")) return false;
+    const low = Math.min(level.price_low, level.price_high);
+    const high = Math.max(level.price_low, level.price_high);
+    return bullish ? high <= last || (low <= last && last <= high) : low >= last || (low <= last && last <= high);
+  });
+  if (!candidates.length) return null;
+  const nearest = candidates.reduce((best, level) => {
+    const low = Math.min(level.price_low || 0, level.price_high || 0);
+    const high = Math.max(level.price_low || 0, level.price_high || 0);
+    const gap = last < low ? low - last : last > high ? last - high : 0;
+    return gap < best.gap ? { level, gap, low, high } : best;
+  }, { level: candidates[0], gap: Number.POSITIVE_INFINITY, low: 0, high: 0 });
+  return {
+    name: levelNames[nearest.level.type || ""] || "4-hour zone",
+    low: nearest.low,
+    high: nearest.high,
+    edge: null as number | null,
+    published: false,
+  };
+});
+
+const lesson = computed(() => {
+  const zone = layer.value;
+  const plan = study.value;
+  if (!zone) return ["No 4-hour demand, supply, or fair value gap on this report."];
+  const last = market.tick?.last ?? report.value?.quote.last;
+  const place = last == null
+    ? "Price position is unavailable"
+    : last < zone.low
+      ? "Price is below this zone"
+      : last > zone.high
+        ? "Price is above this zone"
+        : "Price is inside this zone";
+  const lines = [`${zone.name} ${px(zone.low)}–${px(zone.high)}`];
+  if (!zone.published) lines.push("Not close enough to publish an entry.");
+  if (zone.edge != null) lines.push(`15-minute edge ${px(zone.edge)}`);
+  lines.push(place);
+  if (plan?.confirmation && plan.confirmation_time) {
+    lines.push(`15-minute reclaim: closed back out ${ict(new Date(plan.confirmation_time * 1000).toISOString())}`);
+  } else {
+    lines.push("15-minute reclaim: not yet");
+  }
+  const ratio = report.value?.recommendation.reward_ratio;
+  if (ratio != null && ratio < 2) lines.push(`Plan hidden: reward is 1:${ratio.toFixed(2)}, under 1:2.`);
+  return lines;
+});
 
 const lines = computed(() => {
-  const plan = scenario.value;
-  if (!plan?.entry_zone) return [];
+  if (timeframe.value === "S1") return [];
+  const zone = layer.value;
+  const plan = study.value;
+  if (!zone) return [];
   const rows = [
-    { price: plan.entry_zone.low, title: "Zone low", color: "#e2b657" },
-    { price: plan.entry_zone.high, title: "Zone high", color: "#e2b657" },
+    { price: zone.low, title: `${zone.name} low`, color: "#e2b657" },
+    { price: zone.high, title: `${zone.name} high`, color: "#e2b657" },
   ];
+  if (zone.edge != null && zone.edge !== zone.low && zone.edge !== zone.high) {
+    rows.push({ price: zone.edge, title: "15-minute edge", color: "#f3efe4" });
+  }
+  if (!trading.value || !plan) return rows;
   if (plan.stop) rows.push({ price: plan.stop, title: "Stop", color: "#e07a6a" });
   for (const target of plan.targets || []) {
     if (target.price && (target.name === "TP1" || target.name === "TP2")) {
@@ -73,22 +165,16 @@ const lines = computed(() => {
 });
 
 const markers = computed(() => {
-  const plan = scenario.value;
+  if (timeframe.value === "S1") return [];
+  const plan = study.value;
   if (!plan?.confirmation || !plan.confirmation_time) return [];
   const bearish = plan.direction === "bearish";
   return [{
     time: plan.confirmation_time,
-    text: bearish ? "Sell" : "Buy",
-    color: bearish ? "#e07a6a" : "#7dcea0",
+    text: "Reclaim",
+    color: "#e2b657",
     position: bearish ? "aboveBar" as const : "belowBar" as const,
   }];
-});
-
-const entryMatch = computed(() => {
-  const match = market.report?.recommendation.entry_match;
-  if (match?.status === "inside") return "In the zone";
-  if (match?.status === "estimated" && match.eta) return ict(match.eta);
-  return "No entry time";
 });
 
 async function load() {

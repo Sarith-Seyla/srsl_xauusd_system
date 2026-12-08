@@ -224,7 +224,7 @@ def _hold_plan(db, report: dict, candles: list, now: datetime) -> None:
     scenarios = report.setdefault("scenarios", {})
     side = scenarios.setdefault(direction, {})
     previous = (saved.get("scenarios") or {}).get(direction) or {}
-    for key in ("entry_zone", "stop", "targets", "entry_reference", "confirmation", "confirmation_detail", "confirmation_time", "trigger"):
+    for key in ("entry_zone", "stop", "targets", "entry_reference", "confirmation", "confirmation_detail", "confirmation_time", "trigger", "h4_zone", "refined_edge", "entry_basis", "entry_refined"):
         if key in previous:
             side[key] = previous[key]
     side["zone_status"] = status
