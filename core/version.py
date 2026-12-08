@@ -1,6 +1,6 @@
 FEATURE_VERSION = "features-1.0.0"
-SCORE_VERSION = "score-rules-1.0.0"
-SCENARIO_VERSION = "scenario-1.0.0"
+SCORE_VERSION = "score-rules-1.1.0"
+SCENARIO_VERSION = "scenario-1.1.0"
 APP_VERSION = "1.0.0"
 RULES_MODEL_ID = "rules-confluence-1.0.0"
 

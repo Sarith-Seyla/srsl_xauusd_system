@@ -76,6 +76,7 @@ DEFAULT_PREFERENCES = {
     "session_filter": "all",
     "blackout_minutes": 60,
     "max_alerts_per_day": 8,
+    "alert_before_entry": True,
     "alert_setup_forming": False,
     "alert_qualified": True,
     "alert_entry_zone": True,

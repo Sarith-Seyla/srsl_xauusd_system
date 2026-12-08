@@ -29,6 +29,8 @@ class Runtime:
         self.defaults["timezone"] = settings.display_timezone
         self.lock = threading.Lock()
         self.cache = None
+        self.tick = None
+        self.stop_tick = threading.Event()
         self.status = {
             "provider_ok": None,
             "last_error": None,
@@ -58,6 +60,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             db.close()
         scheduler = None
+        tick_thread = None
+        if settings.market_provider == "mt5":
+            tick_thread = threading.Thread(target=_tick_loop, args=(app.state.runtime, settings), daemon=True)
+            tick_thread.start()
         if settings.enable_scheduler:
             from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -76,8 +82,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             scheduler.start()
             logger.info("scheduler started every %s seconds", settings.analysis_interval_seconds)
         yield
+        app.state.runtime.stop_tick.set()
         if scheduler is not None:
             scheduler.shutdown(wait=False)
+        from core.market_data.mt5_feed import close_mt5
+
+        close_mt5()
 
     app = FastAPI(
         title="XAUUSD AI Market Analyst",
@@ -115,6 +125,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(router)
     return app
+
+
+def _tick_loop(state: Runtime, settings) -> None:
+    from core.market_data.mt5_feed import MetaTraderProvider
+
+    provider = MetaTraderProvider(settings.mt5_symbol, settings.mt5_terminal_path, settings.mt5_server_utc_offset_hours)
+    while not state.stop_tick.wait(1):
+        try:
+            state.tick = provider.read_live()
+            state.status["last_error"] = None
+        except Exception as exc:
+            state.status["last_error"] = str(exc)
+            logger.warning("1-second quote failed: %s", exc)
 
 
 def _safe_cycle(state: Runtime) -> None:

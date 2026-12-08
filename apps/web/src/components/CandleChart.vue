@@ -10,6 +10,7 @@ import type { Candle } from "../types";
 const props = defineProps<{
   candles: Candle[];
   lines?: { price: number; title: string; color: string }[];
+  markers?: { time: number; text: string; color: string; position: "aboveBar" | "belowBar" }[];
 }>();
 
 const host = ref<HTMLElement | null>(null);
@@ -39,6 +40,18 @@ function render() {
       axisLabelVisible: true,
     }),
   );
+  const times = new Set(props.candles.map((candle) => candle.time));
+  series.setMarkers(
+    (props.markers || [])
+      .filter((marker) => times.has(marker.time))
+      .map((marker) => ({
+        time: marker.time as UTCTimestamp,
+        position: marker.position,
+        color: marker.color,
+        shape: marker.position === "aboveBar" ? "arrowDown" : "arrowUp",
+        text: marker.text,
+      })),
+  );
 }
 
 onMounted(() => {
@@ -61,6 +74,6 @@ onMounted(() => {
   render();
 });
 
-watch(() => [props.candles, props.lines], render, { deep: true });
+watch(() => [props.candles, props.lines, props.markers], render, { deep: true });
 onBeforeUnmount(() => chart?.remove());
 </script>

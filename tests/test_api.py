@@ -38,6 +38,10 @@ def test_api_analysis_cycle_and_safety(tmp_path):
         assert recommendation["score"] == sum(item["score"] for item in recommendation["components"])
         if report["data_status"] != "valid":
             assert recommendation["state"] == "NO_CLEAR_SETUP"
+        assert "model_plan" in report
+        if report["model_plan"]["available"]:
+            assert report["model_plan"]["direction"] in {"bullish", "bearish"}
+            assert report["model_plan"]["entry_zone"]["low"] <= report["model_plan"]["entry_zone"]["high"]
         latest = client.get("/api/v1/analysis/latest", headers=headers)
         assert latest.status_code == 200
         history = client.get("/api/v1/analysis/history", headers=headers)

@@ -18,35 +18,56 @@ def score_label(score: int) -> str:
     return "No clear setup"
 
 
-def higher_timeframe(d1: str, h4: str) -> dict:
-    if d1 == h4 and d1 in ("bullish", "bearish"):
-        return component("higher_timeframe", "Higher-timeframe trend", 20, 20, f"D1 and H4 are both {d1}.")
-    if d1 in ("bullish", "bearish") and h4 == "neutral":
-        return component("higher_timeframe", "Higher-timeframe trend", 20, 10, f"D1 is {d1} and H4 is neutral.")
-    if h4 in ("bullish", "bearish") and d1 == "neutral":
-        return component("higher_timeframe", "Higher-timeframe trend", 20, 10, f"H4 is {h4} and D1 is neutral.")
-    if d1 in ("bullish", "bearish") and h4 in ("bullish", "bearish") and d1 != h4:
-        return component("higher_timeframe", "Higher-timeframe trend", 20, 0, "D1 and H4 point in opposite directions.")
-    return component("higher_timeframe", "Higher-timeframe trend", 20, 4, "D1 and H4 are neutral.")
+def timeframe_conflict(direction: str, d1: str, h4: str) -> tuple[bool, str]:
+    """A daily or 4-hour bias opposes the 1-hour trade. Neutral does not oppose."""
+    if direction not in ("bullish", "bearish"):
+        return False, ""
+    opposed = [(name, bias) for name, bias in (("D1", d1), ("H4", h4)) if bias not in (direction, "neutral", None, "")]
+    if not opposed:
+        return False, ""
+    detail = " and ".join(f"{name} is {bias}" for name, bias in opposed)
+    return True, f"{detail}, which opposes the {direction} 1-hour trade."
 
 
-def structure_component(primary: str, h4_structure: str) -> dict:
-    aligned = (primary == "bullish" and h4_structure == "HH/HL") or (primary == "bearish" and h4_structure == "LH/LL")
+def higher_timeframe(h1: str, d1: str, h4: str) -> dict:
+    context = f"H1 is {h1}. D1 is {d1}. H4 is {h4}."
+    if h1 not in ("bullish", "bearish"):
+        return component("higher_timeframe", "1-hour bias", 20, 4, f"{context} H1 has no direction, so there is no 15-minute trade.")
+    conflict, reason = timeframe_conflict(h1, d1, h4)
+    if conflict:
+        return component("higher_timeframe", "1-hour bias", 20, 6, f"{context} {reason}")
+    if d1 == h1 and h4 == h1:
+        return component("higher_timeframe", "1-hour bias", 20, 20, f"{context} D1 and H4 agree with the 1-hour trade.")
+    return component("higher_timeframe", "1-hour bias", 20, 14, f"{context} Neither D1 nor H4 opposes the 1-hour trade.")
+
+
+def structure_component(primary: str, structure: str) -> dict:
+    aligned = (primary == "bullish" and structure == "HH/HL") or (primary == "bearish" and structure == "LH/LL")
     if aligned:
-        return component("structure", "Market structure", 20, 20, f"H4 swing structure {h4_structure} agrees with the primary direction.")
-    if h4_structure == "mixed":
-        return component("structure", "Market structure", 20, 8, "H4 swings are mixed.")
-    if h4_structure == "insufficient":
-        return component("structure", "Market structure", 20, 4, "H4 does not have enough swings.")
-    return component("structure", "Market structure", 20, 4, f"H4 structure is {h4_structure}, which does not confirm {primary}.")
+        return component("structure", "Market structure", 20, 20, f"H1 swing structure {structure} agrees with the 15-minute direction.")
+    if structure == "mixed":
+        return component("structure", "Market structure", 20, 8, "H1 swings are mixed.")
+    if structure == "insufficient":
+        return component("structure", "Market structure", 20, 4, "H1 does not have enough swings.")
+    return component("structure", "Market structure", 20, 4, f"H1 structure is {structure}, which does not confirm {primary}.")
 
 
 def liquidity_component(basis: str, location_supports: bool, confluence: bool) -> dict:
     score = 3
     evidence = "The entry reference is a volatility fallback because no clustered level was close enough."
-    if basis in ("support_cluster", "resistance_cluster"):
+    h4_names = {
+        "h4_demand": "4-hour demand",
+        "h4_supply": "4-hour supply",
+        "h4_fvg": "4-hour fair-value gap",
+        "h4_discount": "4-hour discount array",
+        "h4_premium": "4-hour premium array",
+    }
+    if basis in h4_names:
+        score = 12
+        evidence = f"The entry zone comes from the {h4_names[basis]}."
+    elif basis in ("support_cluster", "resistance_cluster"):
         score = 9
-        evidence = "The entry zone is a clustered swing level."
+        evidence = "The entry zone is a 15-minute swing cluster."
     elif basis in ("swing", "session", "prior"):
         score = 7
         evidence = "The entry zone uses a prior swing or session level."
@@ -110,13 +131,16 @@ def decide_state(
     distance_atr: float | None,
     confirmed: bool,
     rr_tp2: float | None,
+    conflict_reason: str | None = None,
 ) -> tuple[str, str]:
     if data_status != "valid":
         return "NO_CLEAR_SETUP", "Market data is stale or incomplete, so the report is not actionable."
     if conflict:
-        return "WAIT", "D1 and H4 biases conflict. Both scenarios stay visible and neither is promoted."
-    if direction not in ("bullish", "bearish") or score < 60:
-        return "NO_CLEAR_SETUP", "Confluence is below 60 or there is no directional higher-timeframe bias."
+        return "WAIT", conflict_reason or "D1 or H4 opposes the 1-hour direction. The scenario stays on wait."
+    if direction not in ("bullish", "bearish"):
+        return "NO_CLEAR_SETUP", "H1 has no direction, so there is no 15-minute trade."
+    if score < 60:
+        return "NO_CLEAR_SETUP", "Confluence is below 60."
     if event_soon:
         return "EVENT_CAUTION", "A high-impact event is inside the caution window. The scenario is not treated as active."
     if zone_status == "beyond_invalidation":

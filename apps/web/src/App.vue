@@ -21,14 +21,18 @@
         </button>
       </header>
       <p v-if="market.error" class="banner error">{{ market.error }}</p>
-      <p class="banner">{{ market.report?.disclaimer || "Levels are hypothetical. You decide whether to trade them." }}</p>
-      <RouterView />
+      <p class="banner">Analysis only. You place any order yourself.</p>
+      <RouterView v-slot="{ Component }">
+        <Transition name="page" mode="out-in">
+          <component :is="Component" />
+        </Transition>
+      </RouterView>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
+import { computed, onMounted, onUnmounted } from "vue";
 import { useRoute } from "vue-router";
 import { useMarket } from "./stores/market";
 
@@ -55,5 +59,16 @@ const titles: Record<string, string> = {
   "/health": "System health",
 };
 const title = computed(() => titles[route.path] || "XAUUSD");
-onMounted(() => market.loadLatest());
+let timer = 0;
+let ticks = 0;
+onMounted(() => {
+  market.loadLatest();
+  market.pullTick();
+  timer = window.setInterval(() => market.refresh(), 15000);
+  ticks = window.setInterval(() => market.pullTick(), 1000);
+});
+onUnmounted(() => {
+  window.clearInterval(timer);
+  window.clearInterval(ticks);
+});
 </script>

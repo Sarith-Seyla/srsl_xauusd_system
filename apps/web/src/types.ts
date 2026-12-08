@@ -17,6 +17,7 @@ export interface Scenario {
   trigger?: string;
   confirmation?: boolean;
   confirmation_detail?: string;
+  confirmation_time?: number | null;
   invalidation?: string;
   zone_status?: string;
   distance_from_price?: number | null;
@@ -79,9 +80,66 @@ export interface Report {
     invalidation: string[];
     uncertainty: string;
     trigger: string;
+    entry_match?: { status: string; eta: string | null; minutes: number | null; detail: string };
+    held_until?: string | null;
   };
   alternative: Scenario;
+  model_plan?: {
+    available: boolean;
+    direction: string | null;
+    eligible?: number;
+    agreement?: number | null;
+    weight?: number;
+    entry_zone: { low: number; high: number } | null;
+    entry_reference: number | null;
+    stop_reference: number | null;
+    targets: Target[];
+    trigger: string | null;
+    reason: string;
+  };
+  models?: {
+    statement?: string;
+    eligible?: number;
+    vote?: { direction?: string; weight?: number; eligible?: number } | null;
+    models?: { id: string; status: string; direction?: string | null; balanced_accuracy?: number | null; note?: string }[];
+  };
+  language_models?: {
+    statement?: string;
+    consensus?: string | null;
+    reviewers?: { id: string; label: string; status: string; stance?: string | null; note?: string }[];
+  };
   assumptions?: string[];
+  track_record?: {
+    win_rate: number | null;
+    closed: number;
+    wins: number;
+    losses: number;
+    open: number;
+    same_bar: number;
+    valid: number;
+    invalid: number;
+    per_day: { day: string; count: number }[];
+    note: string;
+    signals: {
+      key: string;
+      time: string;
+      side: string;
+      entry_low: number;
+      entry_high: number;
+      stop: number;
+      tp1: number | null;
+      tp2?: number | null;
+      tp3?: number | null;
+      result: string;
+      result_time?: string | null;
+      closed_at?: string | null;
+      valid: boolean;
+      tp_hit: boolean;
+      sl_hit: boolean;
+      targets?: { name: string; price: number | null; hit: boolean; time?: string | null }[];
+    }[];
+  };
+  chart_read?: { pattern: string; location: string; volume: string; confirmation: string };
   summary: string;
   disclaimer: string;
   explanation_source?: string;

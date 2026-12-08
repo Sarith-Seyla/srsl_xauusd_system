@@ -17,11 +17,13 @@
       <h2>Model catalog</h2>
       <p>{{ models.statement }}</p>
       <table>
-        <thead><tr><th>Model</th><th>Status</th><th>Note</th></tr></thead>
+        <thead><tr><th>Model</th><th>Status</th><th>Call</th><th>Test accuracy</th><th>Note</th></tr></thead>
         <tbody>
           <tr v-for="item in models.models || []" :key="item.id">
             <td>{{ item.id }}</td>
             <td>{{ item.status }}</td>
+            <td>{{ item.direction || "—" }}</td>
+            <td>{{ item.balanced_accuracy ?? "—" }}</td>
             <td class="muted">{{ item.note }}</td>
           </tr>
         </tbody>

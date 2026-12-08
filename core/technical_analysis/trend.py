@@ -67,12 +67,18 @@ def bias_from_indicators(close: float | None, ema20, ema50, ema200, ema20_slope,
     elif bearish_ema:
         bias, strength = "bearish", "moderate"
         evidence.append("EMA stack is bearish, but swing structure is not a clean LH/LL.")
-    elif close > ema50 and structure == "HH/HL":
+    elif structure == "HH/HL":
         bias, strength = "bullish", "weak"
-        evidence.append("Structure is HH/HL and price is above EMA50, with incomplete EMA alignment.")
-    elif close < ema50 and structure == "LH/LL":
+        if close > ema20:
+            evidence.append("Structure is HH/HL and price is above EMA20, with incomplete EMA alignment.")
+        else:
+            evidence.append("Structure is HH/HL. Price is below EMA20, but the swings are still rising.")
+    elif structure == "LH/LL":
         bias, strength = "bearish", "weak"
-        evidence.append("Structure is LH/LL and price is below EMA50, with incomplete EMA alignment.")
+        if close < ema20:
+            evidence.append("Structure is LH/LL and price is below EMA20, with incomplete EMA alignment.")
+        else:
+            evidence.append("Structure is LH/LL. Price is above EMA20, but the swings are still falling.")
     else:
         bias, strength = "neutral", "weak"
         evidence.append("EMA location and swing structure do not agree on a direction.")

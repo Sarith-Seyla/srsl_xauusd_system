@@ -23,7 +23,16 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.3"]
-research = ["scikit-learn>=1.5"]
+research = [
+  "scikit-learn>=1.5",
+  "xgboost>=2.1",
+  "lightgbm>=4.5",
+  "catboost>=1.2",
+  "statsmodels>=0.14",
+  "torch>=2.4",
+  "prophet>=1.1",
+]
+mt5 = ["MetaTrader5>=5.0.45"]
 
 [tool.setuptools.packages.find]
 include = ["core*", "apps*", "workers*", "ml*"]

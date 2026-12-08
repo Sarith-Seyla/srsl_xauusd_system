@@ -10,11 +10,12 @@ from core.levels.zones import cluster_levels, equal_extremes, prior_levels, psyc
 from core.market_data.types import Candle, Quote
 from core.price_action.structure import breaks, fair_value_gaps, order_blocks, premium_discount, structure_label, swings
 from core.regime_detection import classify_regime
-from core.scenario_engine.generator import build_scenario, neutral_scenario, risk_reward
+from core.scenario_engine.generator import build_scenario, estimate_entry_match, neutral_scenario, risk_reward
 from core.scoring.score import (
     confirmation_component,
     decide_state,
     higher_timeframe,
+    timeframe_conflict,
     liquidity_component,
     macro_component,
     score_label,
@@ -76,18 +77,18 @@ def analyze(bundle: dict) -> dict:
     last_price = price(quote.last)
     d1_bias = d1.get("bias", "neutral")
     h4_bias = h4.get("bias", "neutral")
-    conflict = d1_bias in ("bullish", "bearish") and h4_bias in ("bullish", "bearish") and d1_bias != h4_bias
-    if d1_bias == h4_bias and d1_bias in ("bullish", "bearish"):
-        primary = d1_bias
-    elif d1_bias in ("bullish", "bearish") and h4_bias == "neutral":
-        primary = d1_bias
-    elif h4_bias in ("bullish", "bearish") and d1_bias == "neutral":
-        primary = h4_bias
-    else:
-        primary = "neutral"
+    h1_bias = h1.get("bias", "neutral")
+    # The 1-hour chart sets the trade. Daily and 4-hour block it when they oppose that direction.
+    primary = h1_bias if h1_bias in ("bullish", "bearish") else "neutral"
+    conflict, conflict_reason = timeframe_conflict(primary, d1_bias, h4_bias)
 
     session = session_context(checked.get("M15", {}).get("candles", []), now)
     h1_swings = h1.get("swings", [])
+    trade_atr = m15.get("atr") or atr_value
+    trade_swings = m15.get("swings") or h1_swings
+    trade_tolerance = (trade_atr or 1) * 0.25
+    trade_supports = cluster_levels(trade_swings, trade_tolerance, "low")
+    trade_resistances = cluster_levels(trade_swings, trade_tolerance, "high")
     tolerance = (atr_value or 1) * 0.25
     supports = cluster_levels(h1_swings, tolerance, "low")
     resistances = cluster_levels(h1_swings, tolerance, "high")
@@ -104,6 +105,10 @@ def analyze(bundle: dict) -> dict:
         pattern = dict(pattern)
         pattern["timeframe"] = "H1"
         levels.append(pattern)
+    for pattern in h4.get("fvgs", []) + h4.get("order_blocks", []):
+        pattern = dict(pattern)
+        pattern["timeframe"] = "H4"
+        levels.append(pattern)
 
     events = bundle.get("events") or []
     blackout = int(bundle.get("blackout_minutes") or 60)
@@ -113,26 +118,28 @@ def analyze(bundle: dict) -> dict:
     bullish = build_scenario(
         direction="bullish",
         last_price=last_price,
-        atr=atr_value,
-        zones=supports,
-        opposite_zones=resistances + [level for level in levels if level["type"] in ("pdh", "pwh", "session_high")],
-        swings=h1_swings,
-        ema50=h1.get("ema50"),
+        atr=trade_atr,
+        zones=trade_supports,
+        opposite_zones=trade_resistances,
+        swings=trade_swings,
+        ema50=m15.get("ema50"),
         candles=checked.get("M15", {}).get("candles", []),
         spread=quote.spread,
         location=location,
+        h4=h4,
     )
     bearish = build_scenario(
         direction="bearish",
         last_price=last_price,
-        atr=atr_value,
-        zones=resistances,
-        opposite_zones=supports + [level for level in levels if level["type"] in ("pdl", "pwl", "session_low")],
-        swings=h1_swings,
-        ema50=h1.get("ema50"),
+        atr=trade_atr,
+        zones=trade_resistances,
+        opposite_zones=trade_supports,
+        swings=trade_swings,
+        ema50=m15.get("ema50"),
         candles=checked.get("M15", {}).get("candles", []),
         spread=quote.spread,
         location=location,
+        h4=h4,
     )
     chosen = bullish if primary == "bullish" else bearish if primary == "bearish" else bullish
     alternative = bearish if primary == "bullish" else bullish if primary == "bearish" else bearish
@@ -140,8 +147,8 @@ def analyze(bundle: dict) -> dict:
     rr_tp2 = None if not tp2 else tp2.get("risk_reward")
     near_level = _near_confluence(chosen, levels, atr_value or 1)
     components = [
-        higher_timeframe(d1_bias, h4_bias),
-        structure_component(primary, h4.get("structure_label", "insufficient")),
+        higher_timeframe(h1_bias, d1_bias, h4_bias),
+        structure_component(primary, h1.get("structure_label", "insufficient")),
         liquidity_component(chosen.get("entry_basis") or "atr_fallback", bool(chosen.get("location_supports")), near_level),
         confirmation_component(bool(chosen.get("confirmation")), chosen.get("zone_status") == "inside"),
         macro_component(macro["status"], event_soon),
@@ -159,18 +166,21 @@ def analyze(bundle: dict) -> dict:
         distance_atr=chosen.get("distance_atr"),
         confirmed=bool(chosen.get("confirmation")),
         rr_tp2=rr_tp2,
+        conflict_reason=conflict_reason,
     )
     if primary == "neutral":
         direction = "neutral"
     else:
         direction = primary
     support_evidence, counter = _evidence(
-        primary, views, regime, chosen, event_soon, quote.spread, conflict, data_status
+        primary, views, regime, chosen, event_soon, quote.spread, conflict, data_status, conflict_reason
     )
     recommendation = {
         "state": state,
         "state_reason": state_reason,
         "direction": direction,
+        "h1_bias": h1_bias,
+        "zone_status": chosen.get("zone_status"),
         "score": total,
         "score_label": score_label(total),
         "components": components,
@@ -191,6 +201,15 @@ def analyze(bundle: dict) -> dict:
         "invalidation": [chosen["invalidation"]] if direction in ("bullish", "bearish") else [],
         "uncertainty": _uncertainty(data_status, quote.spread, macro["status"], regime["label"]),
         "trigger": chosen["trigger"] if direction in ("bullish", "bearish") else "No primary trigger while direction is neutral.",
+        "htf_conflict": conflict,
+        "htf_conflict_reason": conflict_reason,
+        "entry_match": estimate_entry_match(
+            direction,
+            last_price,
+            chosen["entry_zone"] if direction in ("bullish", "bearish") else None,
+            checked.get("M15", {}).get("candles", []),
+            quote.timestamp,
+        ),
     }
     fingerprint = _fingerprint(checked, quote)
     report = {
@@ -218,6 +237,7 @@ def analyze(bundle: dict) -> dict:
             "invalidation": alternative["invalidation"],
         },
         "assumptions": chosen.get("assumptions", []),
+        "chart_read": _chart_read(direction, h1, h4, checked.get("M15", {}).get("candles", []), chosen, conflict),
         "versions": {
             "features": FEATURE_VERSION,
             "score": SCORE_VERSION,
@@ -401,15 +421,19 @@ def _near_confluence(scenario: dict, levels: list[dict], atr_value: float) -> bo
     )
 
 
-def _evidence(primary, views, regime, chosen, event_soon, spread, conflict, data_status):
+def _evidence(primary, views, regime, chosen, event_soon, spread, conflict, data_status, conflict_reason=""):
     support = []
     counter = []
     if primary in ("bullish", "bearish"):
-        support.append(f"Primary direction is {primary} from the D1/H4 rules.")
+        support.append(f"Primary direction is {primary} from the 1-hour trend.")
+        if not conflict:
+            support.append("D1 and H4 do not oppose that direction.")
     if chosen.get("confirmation"):
         support.append(chosen["confirmation_detail"])
-    if chosen.get("entry_basis") in ("support_cluster", "resistance_cluster"):
-        support.append("Entry zone comes from a repeated swing cluster.")
+    if chosen.get("entry_basis") in ("h4_demand", "h4_supply", "h4_fvg", "h4_discount", "h4_premium"):
+        support.append("Entry zone comes from the 4-hour supply, demand, or premium/discount array.")
+    elif chosen.get("entry_basis") in ("support_cluster", "resistance_cluster"):
+        support.append("Entry zone comes from a 15-minute swing cluster.")
     h1_bias = views.get("H1", {}).get("bias")
     m15_bias = views.get("M15", {}).get("bias")
     if h1_bias and primary in ("bullish", "bearish") and h1_bias not in (primary, "neutral"):
@@ -417,7 +441,7 @@ def _evidence(primary, views, regime, chosen, event_soon, spread, conflict, data
     if m15_bias and primary in ("bullish", "bearish") and m15_bias not in (primary, "neutral"):
         counter.append(f"M15 bias is {m15_bias}.")
     if conflict:
-        counter.append("D1 and H4 are in opposite directions.")
+        counter.append(conflict_reason or "D1 or H4 opposes the 1-hour direction.")
     if event_soon:
         counter.append("High-impact calendar risk is inside the caution window.")
     if spread is None:
@@ -431,6 +455,68 @@ def _evidence(primary, views, regime, chosen, event_soon, spread, conflict, data
     if not support:
         support.append("No aligned higher-timeframe evidence was strong enough to promote a scenario.")
     return support, counter
+
+
+def _chart_read(direction: str, h1: dict, h4: dict, m15: list[Candle], chosen: dict, conflict: bool = False) -> dict:
+    """Pattern is the 1-hour trend. Location is the 4-hour zone. Confirmation is the 15-minute reclaim."""
+    structure = h1.get("structure_label") or "insufficient"
+    bias = h1.get("bias") or "neutral"
+    pattern = f"H1 trend is {bias}, structure {structure}."
+    place = h4.get("premium") or {}
+    zone_name = place.get("zone") or "unknown"
+    position = place.get("position")
+    basis = chosen.get("entry_basis") or ""
+    entry = chosen.get("entry_zone") or {}
+    labels = {
+        "h4_demand": "H4 demand",
+        "h4_supply": "H4 supply",
+        "h4_fvg": "H4 fair-value gap",
+        "h4_discount": "H4 discount array",
+        "h4_premium": "H4 premium array",
+    }
+    if basis in labels and entry.get("low") is not None and entry.get("high") is not None:
+        location = f"{labels[basis]} {entry['low']:,.2f}-{entry['high']:,.2f}"
+        if chosen.get("entry_refined"):
+            location += ", refined on the 15-minute chart"
+        if position is not None:
+            location += f". Price is {round(float(position) * 100)}% of the H4 swing range."
+    elif position is None:
+        location = "H4 location is unknown. There are not enough swings."
+    else:
+        location = (
+            f"H4 {zone_name}. Price is {round(float(position) * 100)}% of the latest swing range. "
+            "No 4-hour supply or demand is close, so the entry is the 15-minute swing cluster."
+        )
+    if direction not in ("bullish", "bearish"):
+        confirmation = "Off — the 1-hour chart has no direction, so there is no 15-minute confirmation."
+    elif conflict:
+        confirmation = "Off — D1 or H4 opposes the 1-hour direction, so the 15-minute reclaim is not a buy or sell."
+    else:
+        confirmation = chosen.get("confirmation_detail") or "The M15 trigger has not occurred."
+    return {
+        "pattern": pattern,
+        "location": location,
+        "volume": _volume_read(m15),
+        "confirmation": confirmation,
+    }
+
+
+def _volume_read(candles: list[Candle]) -> str:
+    volumes = [candle.volume for candle in candles[-21:] if candle.volume is not None]
+    if len(volumes) < 6:
+        return "No tick volume on the 15-minute candles."
+    latest = volumes[-1]
+    average = sum(volumes[:-1]) / len(volumes[:-1])
+    if average <= 0:
+        return "Tick volume is present, but the recent average is zero."
+    ratio = latest / average
+    if ratio >= 1.3:
+        tone = "above"
+    elif ratio <= 0.7:
+        tone = "below"
+    else:
+        tone = "near"
+    return f"M15 tick volume is {tone} its prior average, {ratio:.2f}x. This is broker tick volume, not exchange volume."
 
 
 def _uncertainty(data_status, spread, calendar_status, regime) -> str:

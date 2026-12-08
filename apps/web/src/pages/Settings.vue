@@ -25,20 +25,38 @@
       <button class="primary" type="submit">Save</button>
     </form>
     <p v-if="message" class="muted">{{ message }}</p>
-    <p class="muted">LLM {{ meta.llm_configured ? "key is set" : "is off, so summaries stay templated" }}. Telegram {{ meta.telegram_configured ? "is configured" : "is not configured" }}.</p>
+    <p class="muted">{{ languageLine }} Telegram {{ meta.telegram_configured ? "is configured" : "is not configured" }}.</p>
   </section>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { request } from "../api";
 
 const form = ref<Record<string, string | number | boolean> | null>(null);
-const meta = ref({ display_timezone: "Asia/Phnom_Penh", market_provider: "", llm_configured: false, telegram_configured: false });
+const meta = ref<{
+  display_timezone: string;
+  market_provider: string;
+  llm_configured: boolean;
+  telegram_configured: boolean;
+  language_models?: { label: string; configured: boolean }[];
+}>({ display_timezone: "Asia/Phnom_Penh", market_provider: "", llm_configured: false, telegram_configured: false });
+const languageLine = computed(() => {
+  const rows = meta.value.language_models || [];
+  if (!rows.length) return meta.value.llm_configured ? "A language-model key is set." : "Language models are off until API keys are added in .env.";
+  return rows.map((item) => `${item.label} ${item.configured ? "on" : "off"}`).join(" · ") + ".";
+});
 const message = ref("");
 
 onMounted(async () => {
-  const body = await request<{ preferences: Record<string, string | number | boolean>; display_timezone: string; market_provider: string; llm_configured: boolean; telegram_configured: boolean }>("/api/v1/settings");
+  const body = await request<{
+    preferences: Record<string, string | number | boolean>;
+    display_timezone: string;
+    market_provider: string;
+    llm_configured: boolean;
+    telegram_configured: boolean;
+    language_models?: { label: string; configured: boolean }[];
+  }>("/api/v1/settings");
   form.value = body.preferences;
   meta.value = body;
 });

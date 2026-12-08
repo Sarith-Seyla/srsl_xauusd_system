@@ -9,9 +9,10 @@ from core.macro_news.news import fetch_news
 from core.market_data.factory import build_provider
 from core.notifications.scanner import scan
 from core.notifications.telegram import format_alert, send_message
+from core.ai_orchestrator.panel import apply_language_panel
 from core.pipeline import analyze
-from core.quant_models import registry
-from core.utils import iso, utcnow
+from ml.ensemble import evaluate
+from core.utils import ensure_utc, iso, utcnow
 from core.version import APP_VERSION
 
 from apps.api.app.models import AlertRecord, AnalysisSnapshot, MarketCandle, Preference
@@ -93,10 +94,14 @@ def _run_cycle(state) -> dict:
         if calendar.get("error"):
             bundle["warnings"].append(f"Calendar unavailable: {calendar['error']}")
         report = analyze(bundle)
+        _hold_plan(db, report, payload.candles.get("M15") or [], now)
+        report["track_record"] = _track_record(db, report, payload.candles.get("M5") or [])
+        report["models"] = evaluate(payload.candles.get("H1") or [])
+        _apply_model_gate(report)
+        apply_language_panel(report, settings)
         snapshot_id = str(uuid.uuid4())
         report["snapshot_id"] = snapshot_id
         report["news"] = news
-        report["models"] = registry()
         report["app_version"] = APP_VERSION
         versions = report.get("versions") or {}
         row = AnalysisSnapshot(
@@ -125,6 +130,131 @@ def _run_cycle(state) -> dict:
         raise
     finally:
         db.close()
+
+
+def _track_record(db, report: dict, candles: list) -> dict:
+    from core.tracking.outcomes import track_record
+
+    rows = db.query(AnalysisSnapshot).order_by(AnalysisSnapshot.created_at.desc()).limit(400).all()
+    older = [row.report for row in reversed(rows) if row.report]
+    return track_record(older + [report], candles)
+
+
+def _recent_trade(db, now: datetime) -> dict | None:
+    rows = db.query(AnalysisSnapshot).order_by(AnalysisSnapshot.created_at.desc()).limit(40).all()
+    for row in rows:
+        stamp = row.created_at
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        if now - stamp > timedelta(minutes=30):
+            return None
+        saved = row.report or {}
+        plan = saved.get("recommendation") or {}
+        if plan.get("state") in {"BUY_SCENARIO", "SELL_SCENARIO"} and plan.get("entry_zone") and plan.get("stop_reference") is not None:
+            return saved
+    return None
+
+
+def _held_until(saved: dict, plan: dict) -> datetime:
+    """The hold ends 30 minutes after the plan was first published. Later analyses keep that clock."""
+    raw = plan.get("held_until")
+    if raw:
+        stamp = datetime.fromisoformat(raw)
+        return stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
+    started = saved.get("timestamp")
+    origin = datetime.fromisoformat(started) if started else datetime.now(timezone.utc)
+    if origin.tzinfo is None:
+        origin = origin.replace(tzinfo=timezone.utc)
+    return origin + timedelta(minutes=30)
+
+
+def _hold_plan(db, report: dict, candles: list, now: datetime) -> None:
+    """Keep the last buy or sell prices for 30 minutes unless price trades through the stop."""
+    fresh = report.get("recommendation") or {}
+    if report.get("data_status") != "valid" or fresh.get("state") == "EVENT_CAUTION":
+        return
+    direction = fresh.get("direction")
+    if direction not in ("bullish", "bearish"):
+        return
+    saved = _recent_trade(db, now)
+    if not saved:
+        return
+    plan = saved["recommendation"]
+    if plan.get("direction") != direction:
+        return
+    held_until = _held_until(saved, plan)
+    if ensure_utc(now) >= held_until:
+        return
+    price = report["quote"]["last"]
+    stop = plan["stop_reference"]
+    if direction == "bearish" and price > stop:
+        return
+    if direction == "bullish" and price < stop:
+        return
+    zone = plan["entry_zone"]
+    for key in ("entry_zone", "entry_reference", "stop_reference", "stop_rationale", "targets", "risk_reward", "trigger", "confirmation", "invalidation"):
+        fresh[key] = plan.get(key)
+    atr = ((report.get("timeframes") or {}).get("M15") or {}).get("indicators", {}).get("atr14") or 1
+    from core.scenario_engine.generator import _placement, estimate_entry_match
+    from core.scoring.score import decide_state
+
+    status, _distance, distance_atr = _placement(direction, price, zone["low"], zone["high"], stop, float(atr))
+    fresh["zone_status"] = status
+    rr = next((item.get("risk_reward") for item in fresh.get("targets") or [] if item.get("name") == "TP2"), None)
+    state, reason = decide_state(
+        data_status=report["data_status"],
+        conflict=bool(fresh.get("htf_conflict")),
+        direction=direction,
+        score=fresh.get("score") or 0,
+        event_soon=False,
+        zone_status=status,
+        distance_atr=distance_atr,
+        confirmed=bool(plan.get("confirmation")),
+        rr_tp2=rr,
+        conflict_reason=fresh.get("htf_conflict_reason"),
+    )
+    fresh["state"] = state
+    fresh["state_reason"] = reason
+    fresh["entry_match"] = estimate_entry_match(direction, price, zone, candles, now)
+    fresh["held_until"] = iso(held_until)
+    scenarios = report.setdefault("scenarios", {})
+    side = scenarios.setdefault(direction, {})
+    previous = (saved.get("scenarios") or {}).get(direction) or {}
+    for key in ("entry_zone", "stop", "targets", "entry_reference", "confirmation", "confirmation_detail", "confirmation_time", "trigger"):
+        if key in previous:
+            side[key] = previous[key]
+    side["zone_status"] = status
+    _sync_held_read(report, previous)
+
+
+def _sync_held_read(report: dict, previous: dict) -> None:
+    """The 30-minute hold keeps the published zone, so the chart lines have to name that zone."""
+    read = report.get("chart_read") or {}
+    zone = previous.get("entry_zone") or {}
+    if zone.get("low") is None or zone.get("high") is None:
+        return
+    labels = {
+        "h4_demand": "H4 demand",
+        "h4_supply": "H4 supply",
+        "h4_fvg": "H4 fair-value gap",
+        "h4_discount": "H4 discount array",
+        "h4_premium": "H4 premium array",
+        "support_cluster": "M15 swing cluster",
+        "resistance_cluster": "M15 swing cluster",
+    }
+    name = labels.get(previous.get("entry_basis") or "", "Held entry zone")
+    location = f"{name} {zone['low']:,.2f}-{zone['high']:,.2f}"
+    if previous.get("entry_refined"):
+        location += ", refined on the 15-minute chart"
+    fresh = read.get("location") or ""
+    marker = "Price is "
+    if marker in fresh:
+        tail = fresh[fresh.index(marker):]
+        location = f"{location}. {tail if tail.endswith('.') else tail + '.'}"
+    read["location"] = location
+    if not (report.get("recommendation") or {}).get("htf_conflict") and previous.get("confirmation_detail"):
+        read["confirmation"] = previous["confirmation_detail"]
+    report["chart_read"] = read
 
 
 def latest_report(state) -> dict | None:
@@ -332,6 +462,110 @@ def _zone_alerts(report: dict, preferences: dict, now: datetime) -> list[dict]:
             }
         )
     return found
+
+
+def _apply_model_gate(report: dict) -> None:
+    vote = (report.get("models") or {}).get("vote")
+    recommendation = report["recommendation"]
+    report["model_plan"] = _model_plan(report, vote)
+    if not vote or not vote.get("strong"):
+        recommendation["counter_evidence"].append(
+            "The trained models did not clear the quality bar, so they do not add a second plan."
+        )
+    else:
+        direction = recommendation["direction"]
+        model_direction = vote["direction"]
+        if direction in ("bullish", "bearish") and model_direction != direction:
+            if recommendation["state"] in {"BUY_SCENARIO", "SELL_SCENARIO"}:
+                recommendation["state"] = "WAIT"
+                recommendation["state_reason"] = (
+                    "Models that cleared the quality bar disagree with the 1-hour direction, so the scenario stays on wait."
+                )
+            recommendation["counter_evidence"].append(report["models"]["statement"])
+        elif direction == model_direction:
+            recommendation["supporting_evidence"].append(report["models"]["statement"])
+    report["signal"] = _signal(report, vote)
+
+
+def _signal(report: dict, vote: dict | None) -> dict:
+    """One 15-minute card. Active when H1 and the M15 trigger are ready, unless a strong model vote disagrees."""
+    recommendation = report["recommendation"]
+    direction = recommendation.get("direction")
+    h1 = ((report.get("timeframes") or {}).get("H1") or {}).get("bias")
+    strong = bool(vote and vote.get("strong"))
+    agrees = strong and vote.get("direction") == direction
+    status = recommendation.get("zone_status")
+    inside = status == "inside"
+    near = status in {"inside", "approaching"}
+    late = status == "extended" and recommendation.get("state") in {"BUY_SCENARIO", "SELL_SCENARIO"}
+    active = recommendation.get("state") in {"BUY_SCENARIO", "SELL_SCENARIO"} and near and (not strong or agrees)
+    targets = [item for item in recommendation.get("targets") or [] if item.get("available")]
+    tp1 = next((item for item in targets if item["name"] == "TP1"), None)
+    tp2 = next((item for item in targets if item["name"] == "TP2"), None)
+    if late:
+        engines = "The 15-minute trigger already happened and price has left the entry zone. This is late, not a new order."
+    elif active and inside and agrees:
+        engines = "Rules and models agree. Price is inside the entry zone."
+    elif active and inside:
+        engines = "Price is inside the entry zone. Rules only, because no model cleared the quality bar."
+    elif active:
+        engines = "Price is outside the entry zone. The current price is not the entry."
+    elif strong and vote and vote.get("direction") != direction:
+        engines = "Models disagree with the 1-hour bias, so this is not a trade."
+    elif recommendation.get("htf_conflict"):
+        engines = "No trade. Daily or 4-hour bias opposes the 1-hour direction."
+    else:
+        engines = "No trade. The 1-hour bias and the 15-minute trigger are not both ready."
+    show_levels = active or late
+    return {
+        "active": active,
+        "late": late,
+        "side": ("BUY" if direction == "bullish" else "SELL") if active else "WAIT",
+        "h1_bias": h1,
+        "entry_zone": recommendation.get("entry_zone") if show_levels else None,
+        "stop": recommendation.get("stop_reference") if show_levels else None,
+        "tp1": tp1 if show_levels else None,
+        "tp2": tp2 if show_levels else None,
+        "engines": engines,
+        "reason": recommendation.get("state_reason"),
+        "entry_match": recommendation.get("entry_match"),
+        "valid_minutes": 30,
+    }
+
+
+def _model_plan(report: dict, vote: dict | None) -> dict:
+    """Models choose a direction. Prices stay on the structural scenario for that direction."""
+    if not vote or not vote.get("strong"):
+        return {
+            "available": False,
+            "direction": None,
+            "entry_zone": None,
+            "entry_reference": None,
+            "stop_reference": None,
+            "targets": [],
+            "trigger": None,
+            "reason": (report.get("models") or {}).get("statement")
+            or "The model vote is not strong enough to publish a plan.",
+        }
+    direction = vote["direction"]
+    scenario = (report.get("scenarios") or {}).get(direction) or {}
+    zone = scenario.get("entry_zone")
+    return {
+        "available": bool(zone),
+        "direction": direction,
+        "eligible": vote.get("eligible"),
+        "agreement": (report.get("models") or {}).get("agreement"),
+        "weight": vote.get("weight"),
+        "entry_zone": zone,
+        "entry_reference": scenario.get("entry_reference"),
+        "stop_reference": scenario.get("stop"),
+        "targets": scenario.get("targets") or [],
+        "trigger": scenario.get("trigger"),
+        "reason": (
+            "The models choose only the direction. Entry, stop, and targets are the structural levels "
+            "for that direction, not a price the models forecast."
+        ),
+    }
 
 
 def _llm(settings) -> dict | None:

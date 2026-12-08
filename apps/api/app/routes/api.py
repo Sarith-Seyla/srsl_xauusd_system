@@ -31,6 +31,7 @@ class PreferencePatch(BaseModel):
     session_filter: str | None = None
     blackout_minutes: int | None = Field(default=None, ge=0, le=24 * 60)
     max_alerts_per_day: int | None = Field(default=None, ge=1, le=50)
+    alert_before_entry: bool | None = None
     alert_setup_forming: bool | None = None
     alert_qualified: bool | None = None
     alert_entry_zone: bool | None = None
@@ -48,6 +49,26 @@ class PriceZoneIn(BaseModel):
 
 def _state(request: Request):
     return request.app.state.runtime
+
+
+def _language_models(settings) -> list[dict]:
+    from core.ai_orchestrator.panel import reviewers_from_settings
+
+    return [{"id": item["id"], "label": item["label"], "configured": bool(item["api_key"])} for item in reviewers_from_settings(settings)]
+
+
+def _any_language_model(settings) -> bool:
+    return any(item["configured"] for item in _language_models(settings))
+
+
+@router.get("/market/xauusd/tick")
+def tick(request: Request):
+    state = _state(request)
+    live = state.tick
+    if not live:
+        detail = state.status.get("last_error") or "The 1-second MetaTrader feed has not produced a quote yet."
+        raise HTTPException(status_code=503, detail=detail)
+    return live
 
 
 @router.get("/market/xauusd/quote")
@@ -80,12 +101,13 @@ def candles(request: Request, timeframe: str = "H1", limit: int = 300):
         raise HTTPException(status_code=422, detail="Timeframe must be D1, H4, H1, M15, or M5.")
     limit = max(20, min(limit, 1500))
     state = _state(request)
-    source = "cache"
+    source = "MetaTrader"
     symbol = None
     try:
         payload = load_market(state, max_age_seconds=30)
         rows = payload.candles.get(timeframe) or []
         symbol = payload.quote.symbol
+        source = payload.quote.provider or source
         sliced = rows[-limit:]
         data = [
             {
@@ -212,7 +234,8 @@ def read_settings(request: Request):
         "preferences": get_preferences(state),
         "display_timezone": state.settings.display_timezone,
         "market_provider": state.settings.market_provider,
-        "llm_configured": bool(state.settings.llm_api_key),
+        "llm_configured": _any_language_model(state.settings),
+        "language_models": _language_models(state.settings),
         "telegram_configured": bool(state.settings.telegram_bot_token and state.settings.telegram_chat_id),
     }
 
@@ -246,7 +269,8 @@ def health(request: Request):
         "scheduler": state.settings.enable_scheduler,
         "interval_seconds": state.settings.analysis_interval_seconds,
         "market_provider": state.settings.market_provider,
-        "llm_configured": bool(state.settings.llm_api_key),
+        "llm_configured": _any_language_model(state.settings),
+        "language_models": _language_models(state.settings),
         "telegram_configured": bool(state.settings.telegram_bot_token and state.settings.telegram_chat_id),
         "status": state.status,
         "disclaimer": DISCLAIMER,
@@ -255,6 +279,7 @@ def health(request: Request):
 
 @router.get("/models")
 def models():
-    from core.quant_models import registry
+    from ml.ensemble import current_report
+    from ml.registry import registry
 
-    return registry()
+    return current_report() or registry()

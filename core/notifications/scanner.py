@@ -5,13 +5,14 @@ from datetime import datetime, timedelta
 from core.utils import ensure_utc
 
 RANK = {
-    "setup_forming": 1,
-    "qualified_setup": 2,
-    "entry_zone_reached": 3,
-    "confirmation": 4,
-    "news_caution": 5,
-    "invalidated": 6,
-    "expired": 7,
+    "before_entry": 1,
+    "setup_forming": 2,
+    "qualified_setup": 3,
+    "entry_zone_reached": 4,
+    "confirmation": 5,
+    "news_caution": 6,
+    "invalidated": 7,
+    "expired": 8,
 }
 
 
@@ -52,6 +53,12 @@ def scan(report: dict, preferences: dict, previous: list[dict], now: datetime) -
     if not _session_allowed(report, preferences):
         return []
     reason = recommendation["state_reason"]
+    if lifecycle == "before_entry":
+        reason = (
+            f"Price {price:,.2f} has not reached the entry zone "
+            f"{zone['low']:,.2f}–{zone['high']:,.2f} yet. "
+            f"Checklist score is {score}/100. This is not a win probability."
+        )
     return [
         {
             "setup_id": setup_id,
@@ -76,7 +83,23 @@ def _lifecycle(report, preferences, price, zone, score, rr, confirmed, prior, no
         return "expired"
     if state == "EVENT_CAUTION":
         return "news_caution"
+    zone_status = recommendation.get("zone_status")
     min_score = float(preferences.get("min_score", 80))
+    outside = price < zone["low"] or price > zone["high"]
+    # One warning before price tags the zone. A move that already confirmed is not this alert.
+    if (
+        score >= min_score
+        and not confirmed
+        and outside
+        and zone_status not in {"inside", "beyond_invalidation", "unavailable", "extended"}
+        and state in {"BUY_SCENARIO", "SELL_SCENARIO", "WAIT"}
+    ):
+        return "before_entry"
+    # Warn while price is still walking into the zone, before the move leaves it.
+    if score >= 60 and zone_status == "approaching" and state in {"BUY_SCENARIO", "SELL_SCENARIO", "WAIT"}:
+        return "setup_forming"
+    if score >= 60 and zone_status == "inside" and state in {"BUY_SCENARIO", "SELL_SCENARIO"}:
+        return "confirmation" if confirmed else "entry_zone_reached"
     min_rr = float(preferences.get("min_rr", 2))
     qualified = score >= min_score and rr is not None and rr >= min_rr and state in {"BUY_SCENARIO", "SELL_SCENARIO"}
     if qualified and confirmed and zone["low"] <= price <= zone["high"]:
@@ -124,6 +147,7 @@ def _tp2(recommendation: dict) -> float | None:
 
 def _enabled(preferences: dict, lifecycle: str) -> bool:
     flags = {
+        "before_entry": "alert_before_entry",
         "setup_forming": "alert_setup_forming",
         "qualified_setup": "alert_qualified",
         "entry_zone_reached": "alert_entry_zone",

@@ -37,6 +37,8 @@ The dashboard is then on http://localhost:8080.
 
 ## Data
 
+`MARKET_PROVIDER=mt5` reads the bid from a local MetaTrader 5 terminal. Install the extra with `pip install -e ".[mt5]"`, open the desktop terminal, and log in to the same account as the phone. `MT5_SYMBOL` must be the exact name in Market Watch. The connected terminal uses `XAUUSD`. The app requests quotes and candles only. It does not send orders or read the account balance.
+
 `MARKET_PROVIDER=yahoo` reads Yahoo Finance. `XAUUSD=X` is requested first. If that symbol is missing, the feed falls back to `GC=F` (COMEX gold futures) and the report says so. Those prices are the source's prices, not a broker quote.
 
 `MARKET_PROVIDER=mock` generates a labeled synthetic series for offline development. It is not a market.
