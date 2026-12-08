@@ -7,12 +7,12 @@
         </button>
       </div>
       <p v-if="error" class="banner error">{{ error }}</p>
-      <p class="muted">{{ symbol }} · {{ source }}</p>
+      <p class="muted">{{ symbol }} · {{ source }}<template v-if="liveBid != null"> · bid {{ px(liveBid) }}</template></p>
       <template v-if="timeframe !== 'S1'">
         <p v-for="(line, index) in lesson" :key="'h4-' + index" class="muted">{{ line }}</p>
         <p v-for="(line, index) in shortLesson" :key="'short-' + index" class="muted">{{ line }}</p>
       </template>
-      <CandleChart :candles="candles" :lines="lines" :markers="markers" />
+      <CandleChart :candles="candles" :lines="lines" :markers="markers" :live-price="liveBid" />
     </article>
     <div class="grid four">
       <article v-for="item in reads" :key="item.label" class="card">
@@ -40,6 +40,8 @@ const error = ref("");
 const market = useMarket();
 
 const report = computed(() => market.report);
+const liveBid = computed(() => market.tick?.bid ?? market.tick?.last ?? report.value?.quote.bid ?? report.value?.quote.last ?? null);
+const barSeconds: Record<string, number> = { M1: 60, M5: 300, M15: 900, H1: 3600, H4: 14400, D1: 86400 };
 const brief = (text?: string) => (text ? text.split(". ")[0].replace(/\.$/, "") : "—");
 const reads = computed(() => {
   const read = report.value?.chart_read;
@@ -256,11 +258,35 @@ watch(timeframe, load);
 watch(() => market.report?.timestamp, () => {
   if (timeframe.value !== "S1") load();
 });
-watch(() => market.tick?.timestamp, () => {
-  if (timeframe.value === "S1" && market.tick) {
-    candles.value = market.tick.seconds;
+function applyLiveBid() {
+  const tick = market.tick;
+  if (!tick) return;
+  const bid = tick.bid ?? tick.last;
+  if (timeframe.value === "S1") {
+    candles.value = tick.seconds || [];
     source.value = "1-second bid";
-    symbol.value = market.tick.symbol;
+    symbol.value = tick.symbol;
+    return;
   }
-});
+  const step = barSeconds[timeframe.value];
+  if (!step || bid == null || !candles.value.length) return;
+  const tickSec = Math.floor(Date.parse(tick.timestamp) / 1000);
+  if (!Number.isFinite(tickSec)) return;
+  const next = candles.value.slice();
+  const last = next[next.length - 1];
+  if (tickSec < last.time) return;
+  if (tickSec < last.time + step) {
+    next[next.length - 1] = {
+      ...last,
+      high: Math.max(last.high, bid),
+      low: Math.min(last.low, bid),
+      close: bid,
+    };
+  } else {
+    const open = tickSec - ((tickSec - last.time) % step);
+    next.push({ time: open, open: bid, high: bid, low: bid, close: bid });
+  }
+  candles.value = next;
+}
+watch(() => market.tick?.timestamp, applyLiveBid);
 </script>
