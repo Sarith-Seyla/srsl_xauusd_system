@@ -20,6 +20,8 @@ from core.scoring.score import (
     macro_component,
     score_label,
     structure_component,
+    apply_scored_reward,
+    hide_unpublished_plan,
     target_component,
     volatility_component,
 )
@@ -149,7 +151,7 @@ def analyze(bundle: dict) -> dict:
     components = [
         higher_timeframe(h1_bias, d1_bias, h4_bias),
         structure_component(primary, h1.get("structure_label", "insufficient")),
-        liquidity_component(chosen.get("entry_basis") or "atr_fallback", bool(chosen.get("location_supports")), near_level),
+        liquidity_component(chosen.get("entry_basis") or "", bool(chosen.get("location_supports")), near_level),
         confirmation_component(bool(chosen.get("confirmation")), chosen.get("zone_status") == "inside"),
         macro_component(macro["status"], event_soon),
         volatility_component(regime["label"]),
@@ -211,6 +213,22 @@ def analyze(bundle: dict) -> dict:
             quote.timestamp,
         ),
     }
+    apply_scored_reward(recommendation)
+    state, state_reason = decide_state(
+        data_status=data_status,
+        conflict=conflict,
+        direction=primary,
+        score=recommendation["score"],
+        event_soon=event_soon,
+        zone_status=chosen.get("zone_status") or "unavailable",
+        distance_atr=chosen.get("distance_atr"),
+        confirmed=bool(chosen.get("confirmation")),
+        rr_tp2=recommendation.get("reward_ratio"),
+        conflict_reason=conflict_reason,
+    )
+    recommendation["state"] = state
+    recommendation["state_reason"] = state_reason
+    hide_unpublished_plan(recommendation)
     fingerprint = _fingerprint(checked, quote)
     report = {
         "instrument": "XAUUSD",
@@ -485,7 +503,7 @@ def _chart_read(direction: str, h1: dict, h4: dict, m15: list[Candle], chosen: d
     else:
         location = (
             f"H4 {zone_name}. Price is {round(float(position) * 100)}% of the latest swing range. "
-            "No 4-hour supply or demand is close, so the entry is the 15-minute swing cluster."
+            "No 4-hour demand, supply, or fair-value gap is close enough to publish an entry."
         )
     if direction not in ("bullish", "bearish"):
         confirmation = "Off — the 1-hour chart has no direction, so there is no 15-minute confirmation."

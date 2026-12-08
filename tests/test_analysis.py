@@ -78,7 +78,7 @@ def test_chart_read_names_pattern_location_volume_and_confirmation():
     )
     assert read["pattern"].startswith("H1 trend is neutral, structure mixed")
     assert read["location"].startswith("H4 discount")
-    assert "15-minute swing cluster" in read["location"]
+    assert "fair-value gap is close enough" in read["location"]
     assert "2.00x" in read["volume"]
     assert read["confirmation"].startswith("Off")
     assert _volume_read([]) == "No tick volume on the 15-minute candles."
@@ -108,13 +108,21 @@ def test_a_published_sell_keeps_its_prices_for_thirty_minutes():
             "entry_reference": 3637.0,
             "stop_reference": 3662.12,
             "stop_rationale": "M15 stop",
-            "targets": [{"name": "TP2", "price": 3600.56, "risk_reward": 1.44, "available": True}],
-            "risk_reward": [{"target": "TP2", "ratio": 1.44}],
+            "targets": [{"name": "TP2", "price": 3600.56, "risk_reward": 2.4, "available": True}],
+            "risk_reward": [{"target": "TP2", "ratio": 2.4}],
             "trigger": "M15 close below the zone",
             "confirmation": ["An M15 close finished below the zone low."],
             "invalidation": ["stop"],
         },
-        "scenarios": {"bearish": {"entry_zone": {"low": 3635.41, "high": 3638.59}, "stop": 3662.12, "targets": [], "confirmation": True}},
+        "scenarios": {
+            "bearish": {
+                "entry_basis": "h4_supply",
+                "entry_zone": {"low": 3635.41, "high": 3638.59},
+                "stop": 3662.12,
+                "targets": [],
+                "confirmation": True,
+            }
+        },
     }
     row = SimpleNamespace(created_at=datetime(2026, 11, 24, 5, 14, 30, tzinfo=timezone.utc), report=saved)
 
@@ -134,7 +142,7 @@ def test_a_published_sell_keeps_its_prices_for_thirty_minutes():
 
     report = {
         "data_status": "valid",
-        "quote": {"last": 3636.5},
+        "quote": {"last": 3634.0},
         "timeframes": {"M15": {"indicators": {"atr14": 10}}},
         "recommendation": {
             "state": "WAIT",
@@ -285,13 +293,39 @@ def test_daily_or_four_hour_opposition_blocks_a_qualified_trade():
     assert higher_timeframe("bullish", "bullish", "bullish")["score"] == 20
     assert higher_timeframe("bullish", "bullish", "neutral")["score"] == 14
     assert higher_timeframe("bearish", "bearish", "bullish")["score"] == 6
-    open_trade, open_text = decide_state(
+    inside, inside_text = decide_state(
         data_status="valid",
         conflict=False,
         direction="bullish",
         score=85,
         event_soon=False,
         zone_status="inside",
+        distance_atr=0.0,
+        confirmed=False,
+        rr_tp2=2.0,
+    )
+    assert inside == "WAIT"
+    assert "closes back out" in inside_text
+    thin, thin_text = decide_state(
+        data_status="valid",
+        conflict=False,
+        direction="bullish",
+        score=85,
+        event_soon=False,
+        zone_status="approaching",
+        distance_atr=0.4,
+        confirmed=True,
+        rr_tp2=1.33,
+    )
+    assert thin == "WAIT"
+    assert "under 1:2" in thin_text
+    open_trade, open_text = decide_state(
+        data_status="valid",
+        conflict=False,
+        direction="bullish",
+        score=85,
+        event_soon=False,
+        zone_status="approaching",
         distance_atr=0.2,
         confirmed=True,
         rr_tp2=2.0,
@@ -323,7 +357,8 @@ def test_h4_demand_is_preferred_and_a_fifteen_minute_cluster_only_refines_it():
     )
     assert scenario["entry_basis"] == "h4_demand"
     assert scenario["entry_refined"] is True
-    assert scenario["entry_zone"] == {"low": 93.0, "high": 95.0}
+    assert scenario["entry_zone"]["low"] == 90.0
+    assert scenario["entry_zone"]["high"] == 95.0
 
     untouched = build_scenario(
         direction="bullish",
@@ -343,7 +378,7 @@ def test_h4_demand_is_preferred_and_a_fifteen_minute_cluster_only_refines_it():
     assert untouched["entry_zone"] == {"low": 90.0, "high": 96.0}
 
 
-def test_h4_discount_array_selects_the_cluster_inside_it():
+def test_a_fifteen_minute_cluster_alone_is_not_an_entry():
     from core.scenario_engine.generator import build_scenario
 
     h4 = {
@@ -360,31 +395,15 @@ def test_h4_discount_array_selects_the_cluster_inside_it():
             {"price": 90, "price_low": 88, "price_high": 92},
         ],
         opposite_zones=[],
-        swings=[],
-        ema50=None,
+        swings=[{"kind": "low", "price": 90}],
+        ema50=100,
         candles=[],
         spread=None,
         location="premium",
         h4=h4,
     )
-    assert scenario["entry_basis"] == "h4_discount"
-    assert scenario["entry_zone"] == {"low": 88.0, "high": 92.0}
-
-    fallback = build_scenario(
-        direction="bullish",
-        last_price=108,
-        atr=10,
-        zones=[{"price": 104, "price_low": 103, "price_high": 105}],
-        opposite_zones=[],
-        swings=[],
-        ema50=None,
-        candles=[],
-        spread=None,
-        location="premium",
-        h4=h4,
-    )
-    assert fallback["entry_basis"] == "support_cluster"
-    assert fallback["entry_zone"]["low"] == 103.0
+    assert scenario["entry_zone"] is None
+    assert scenario["entry_basis"] is None
 
 
 def test_m15_stop_stays_by_the_nearest_swing():
@@ -401,6 +420,7 @@ def test_m15_stop_stays_by_the_nearest_swing():
         candles=[],
         spread=0.1,
         location="premium",
+        h4={"order_blocks": [{"type": "bearish_order_block", "price_low": 101, "price_high": 103}], "fvgs": []},
     )
     assert scenario["stop"] < 110
     assert all(target["price"] is None or target["price"] > 90 for target in scenario["targets"])

@@ -54,7 +54,7 @@ def structure_component(primary: str, structure: str) -> dict:
 
 def liquidity_component(basis: str, location_supports: bool, confluence: bool) -> dict:
     score = 3
-    evidence = "The entry reference is a volatility fallback because no clustered level was close enough."
+    evidence = "No 4-hour demand, supply, or fair-value gap is close enough for an entry."
     h4_names = {
         "h4_demand": "4-hour demand",
         "h4_supply": "4-hour supply",
@@ -84,8 +84,14 @@ def confirmation_component(confirmed: bool, inside: bool) -> dict:
     if confirmed:
         return component("confirmation", "Entry confirmation", 15, 15, "The M15 reclaim rule has triggered.")
     if inside:
-        return component("confirmation", "Entry confirmation", 15, 6, "Price is inside the zone, but the M15 close has not confirmed it.")
-    return component("confirmation", "Entry confirmation", 15, 2, "The M15 trigger has not occurred.")
+        return component(
+            "confirmation",
+            "Entry confirmation",
+            15,
+            6,
+            "Price is inside the zone. The M15 candle has not closed back out of it.",
+        )
+    return component("confirmation", "Entry confirmation", 15, 2, "The M15 reclaim has not happened.")
 
 
 def macro_component(calendar_status: str, event_soon: bool) -> dict:
@@ -108,16 +114,67 @@ def volatility_component(regime: str) -> dict:
     return component("volatility", "Volatility and regime", 10, 5, "The regime is uncertain.")
 
 
+MIN_PUBLISHED_REWARD = 2.0
+
+
+def scored_reward(targets) -> float | None:
+    """The TP2 ratio. The desk card and the confluence score both use this number."""
+    for target in targets or []:
+        if target.get("name") == "TP2":
+            ratio = target.get("risk_reward")
+            return None if ratio is None else float(ratio)
+    return None
+
+
 def target_component(rr_tp2: float | None) -> dict:
     if rr_tp2 is None:
-        return component("targets", "Target and risk quality", 10, 1, "TP2 risk/reward is unavailable.")
-    if rr_tp2 >= 2:
-        return component("targets", "Target and risk quality", 10, 10, f"TP2 risk/reward is 1:{rr_tp2:.2f} from the displayed entry reference.")
-    if rr_tp2 >= 1.5:
-        return component("targets", "Target and risk quality", 10, 7, f"TP2 risk/reward is 1:{rr_tp2:.2f}.")
-    if rr_tp2 >= 1:
-        return component("targets", "Target and risk quality", 10, 4, f"TP2 risk/reward is only 1:{rr_tp2:.2f}.")
-    return component("targets", "Target and risk quality", 10, 1, f"TP2 risk/reward is 1:{rr_tp2:.2f}, below 1.")
+        return component("targets", "Target and risk quality", 10, 1, "TP2 reward is unavailable, so the plan is not published.")
+    if rr_tp2 >= MIN_PUBLISHED_REWARD:
+        return component(
+            "targets",
+            "Target and risk quality",
+            10,
+            10,
+            f"TP2 reward is 1:{rr_tp2:.2f} from the same target the score uses.",
+        )
+    earned = 4 if rr_tp2 >= 1 else 1
+    return component(
+        "targets",
+        "Target and risk quality",
+        10,
+        earned,
+        f"TP2 reward is 1:{rr_tp2:.2f}, under 1:2, so this is not a published signal.",
+    )
+
+
+def apply_scored_reward(recommendation: dict) -> float | None:
+    """Point the confluence score at the TP2 ratio the desk card shows."""
+    ratio = scored_reward(recommendation.get("targets"))
+    components = recommendation.get("components") or []
+    for index, item in enumerate(components):
+        if item.get("key") != "targets":
+            continue
+        components[index] = target_component(ratio)
+        recommendation["score"] = sum(part["score"] for part in components)
+        recommendation["score_label"] = score_label(recommendation["score"])
+        break
+    recommendation["reward_ratio"] = ratio
+    return ratio
+
+
+def hide_unpublished_plan(recommendation: dict) -> None:
+    """A reward under 1:2 is not shown on the desk and is not a signal."""
+    ratio = recommendation.get("reward_ratio")
+    if ratio is None:
+        ratio = scored_reward(recommendation.get("targets"))
+        recommendation["reward_ratio"] = ratio
+    if ratio is not None and ratio >= MIN_PUBLISHED_REWARD:
+        return
+    recommendation["entry_zone"] = None
+    recommendation["entry_reference"] = None
+    recommendation["stop_reference"] = None
+    recommendation["targets"] = []
+    recommendation["risk_reward"] = []
 
 
 def decide_state(
@@ -139,6 +196,8 @@ def decide_state(
         return "WAIT", conflict_reason or "D1 or H4 opposes the 1-hour direction. The scenario stays on wait."
     if direction not in ("bullish", "bearish"):
         return "NO_CLEAR_SETUP", "H1 has no direction, so there is no 15-minute trade."
+    if rr_tp2 is not None and rr_tp2 < MIN_PUBLISHED_REWARD:
+        return "WAIT", f"TP2 reward is 1:{rr_tp2:.2f}, under 1:2, so no entry is published."
     if score < 60:
         return "NO_CLEAR_SETUP", "Confluence is below 60."
     if event_soon:
@@ -147,10 +206,10 @@ def decide_state(
         return "WAIT", "Price has moved through the zone boundary that invalidates this scenario."
     if distance_atr is not None and distance_atr > 1.5 and not confirmed:
         return "WAIT", "Price is more than 1.5 ATR away from the entry zone, so it is not currently actionable."
-    if rr_tp2 is not None and rr_tp2 < 1:
-        return "WAIT", "The space to TP2 does not compensate the stop reference."
+    if zone_status == "inside":
+        return "WAIT", "Price is inside the entry zone. A buy or sell is published only after an M15 candle closes back out of the zone."
     if not confirmed:
-        return "WAIT", "The higher-timeframe context exists, but the M15 confirmation rule has not triggered."
+        return "WAIT", "The M15 reclaim has not happened. Price must enter the zone and close back out before a buy or sell is published."
     if direction == "bullish":
         return "BUY_SCENARIO", "Bullish scenario: M15 confirmation is present and the hard downgrade gates are clear."
     return "SELL_SCENARIO", "Bearish scenario: M15 confirmation is present and the hard downgrade gates are clear."

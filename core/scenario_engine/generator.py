@@ -40,7 +40,7 @@ def build_scenario(
         return _empty(direction, "ATR is unavailable, so no stop distance is proposed.")
     zone, basis, refined = select_entry_zone(direction, last_price, atr, zones, swings, ema50, h4)
     if zone is None:
-        return _empty(direction, "No entry zone could be calculated.")
+        return _empty(direction, "No 4-hour demand, supply, or fair-value gap is close enough to publish an entry.")
     low = price(min(zone["low"], zone["high"]))
     high = price(max(zone["low"], zone["high"]))
     entry = price((low + high) / 2)
@@ -72,7 +72,7 @@ def build_scenario(
     )
     assumptions = [
         "The 1-hour chart sets the direction. A daily or 4-hour bias that opposes it keeps the scenario on wait.",
-        "The entry zone prefers a 4-hour supply, demand, gap, or premium/discount array. The 15-minute chart refines that zone, or supplies the zone when none is close.",
+        "The entry zone is a 4-hour demand, supply, or fair-value gap. A 15-minute swing only moves the near edge of that zone.",
         "The stop and the reclaim confirmation use the 15-minute chart.",
         "The entry reference is the midpoint of the zone, not a required fill price.",
         "The stop is an analytical invalidation reference, not a broker order.",
@@ -110,18 +110,15 @@ def build_scenario(
 
 
 def select_entry_zone(direction, last_price, atr, zones, swings, ema50, h4):
-    """Prefer a 4-hour supply, demand, gap, or premium/discount array. Otherwise use the 15-minute cluster."""
+    """Publish only a 4-hour demand, supply, or fair-value gap. An M15 swing may move its near edge."""
+    del ema50
     pattern = _pattern_zone(direction, last_price, atr, h4 or {})
-    if pattern:
-        zone, basis = pattern
-        refined = _refine_with_m15(direction, last_price, atr, zone, zones)
-        if refined:
-            return refined, basis, True
-        return zone, basis, False
-    array = _array_entry(direction, last_price, atr, h4 or {}, zones, swings)
-    if array:
-        return array[0], array[1], True
-    zone, basis = _select_zone(direction, last_price, atr, zones, swings, ema50)
+    if not pattern:
+        return None, None, False
+    zone, basis = pattern
+    refined = _refine_edge(direction, last_price, zone, zones, swings)
+    if refined:
+        return refined, basis, True
     return zone, basis, False
 
 
@@ -153,69 +150,42 @@ def _pattern_zone(direction, last_price, atr, h4):
     return best[1], best[2]
 
 
-def _array_entry(direction, last_price, atr, h4, zones, swings):
-    place = h4.get("premium") or {}
-    range_low, range_high = place.get("range_low"), place.get("range_high")
-    if range_low is None or range_high is None or range_high <= range_low:
-        return None
-    equilibrium = (range_low + range_high) / 2
-    if direction == "bullish":
-        array = {"low": range_low, "high": equilibrium}
-        basis = "h4_discount"
-    else:
-        array = {"low": equilibrium, "high": range_high}
-        basis = "h4_premium"
-    inside = [zone for zone in zones if _inside_array(direction, last_price, atr, array, zone.get("price"))]
-    if inside:
-        zone, inner = _select_zone(direction, last_price, atr, inside, [], None)
-        if inner != "atr_fallback":
-            return zone, basis
-    kind = "low" if direction == "bullish" else "high"
-    points = [
-        point for point in swings
-        if point.get("kind") == kind and _inside_array(direction, last_price, atr, array, point.get("price"))
-    ]
-    if not points:
-        return None
-    point = sorted(points, key=lambda item: abs(item["price"] - last_price))[0]
-    pad = atr * 0.15
-    return {"low": point["price"] - pad, "high": point["price"] + pad}, basis
+def _refine_edge(direction, last_price, h4_zone, zones, swings):
+    """Move the near edge of an H4 zone to an M15 swing or cluster that sits inside it.
 
-
-def _inside_array(direction, last_price, atr, array, level) -> bool:
-    if level is None or not (array["low"] <= level <= array["high"]):
-        return False
-    if direction == "bullish":
-        return level <= last_price + atr * 0.15
-    return level >= last_price - atr * 0.15
-
-
-def _refine_with_m15(direction, last_price, atr, h4_zone, zones):
-    overlaps = []
+    The far edge stays on the 4-hour zone. A 15-minute cluster is never a zone by itself,
+    and a tight cluster is not padded into a new box.
+    """
+    edges = []
     for zone in zones:
-        point = zone.get("price")
-        low = zone.get("price_low", point)
-        high = zone.get("price_high", point)
+        low = zone.get("price_low", zone.get("price"))
+        high = zone.get("price_high", zone.get("price"))
         if low is None or high is None:
             continue
-        low, high = min(low, high), max(low, high)
+        low, high = min(float(low), float(high)), max(float(low), float(high))
         overlap_low = max(low, h4_zone["low"])
         overlap_high = min(high, h4_zone["high"])
-        if overlap_high - overlap_low <= 0:
+        if overlap_high <= overlap_low:
             continue
-        mid = (overlap_low + overlap_high) / 2
-        if direction == "bullish" and mid > last_price + atr * 0.15:
+        edges.append(overlap_high if direction == "bullish" else overlap_low)
+    kind = "low" if direction == "bullish" else "high"
+    for point in swings:
+        if point.get("kind") != kind:
             continue
-        if direction == "bearish" and mid < last_price - atr * 0.15:
+        level = point.get("price")
+        if level is None or not (h4_zone["low"] < float(level) < h4_zone["high"]):
             continue
-        overlaps.append({"low": overlap_low, "high": overlap_high, "mid": mid})
-    if not overlaps:
+        edges.append(float(level))
+    if not edges:
         return None
-    chosen = sorted(overlaps, key=lambda item: abs(item["mid"] - last_price))[0]
-    if chosen["high"] - chosen["low"] < atr * 0.1:
-        pad = atr * 0.15
-        return {"low": chosen["mid"] - pad, "high": chosen["mid"] + pad}
-    return {"low": chosen["low"], "high": chosen["high"]}
+    edge = min(edges, key=lambda item: abs(item - last_price))
+    if direction == "bullish":
+        if edge <= h4_zone["low"]:
+            return None
+        return {"low": h4_zone["low"], "high": edge}
+    if edge >= h4_zone["high"]:
+        return None
+    return {"low": edge, "high": h4_zone["high"]}
 
 
 def _on_pullback_side(direction, last_price, atr, zone) -> bool:
@@ -233,37 +203,6 @@ def _zone_distance(last_price, zone) -> float:
     if last_price > zone["high"]:
         return last_price - zone["high"]
     return zone["low"] - last_price
-
-
-def _select_zone(direction, last_price, atr, zones, swings, ema50):
-    bound_ok = (lambda zone: zone.get("price", 0) <= last_price + atr * 0.15) if direction == "bullish" else (
-        lambda zone: zone.get("price", 0) >= last_price - atr * 0.15
-    )
-    candidates = [zone for zone in zones if bound_ok(zone)]
-    if candidates:
-        chosen = sorted(candidates, key=lambda zone: abs(zone["price"] - last_price))[0]
-        low = chosen.get("price_low", chosen["price"])
-        high = chosen.get("price_high", chosen["price"])
-        if abs(high - low) < atr * 0.1:
-            pad = atr * 0.15
-            low, high = chosen["price"] - pad, chosen["price"] + pad
-        basis = "support_cluster" if direction == "bullish" else "resistance_cluster"
-        return {"low": low, "high": high}, basis
-    kind = "low" if direction == "bullish" else "high"
-    swings_ok = [
-        point for point in swings
-        if point["kind"] == kind and ((point["price"] <= last_price) if direction == "bullish" else point["price"] >= last_price)
-    ]
-    if swings_ok:
-        point = sorted(swings_ok, key=lambda item: abs(item["price"] - last_price))[0]
-        pad = atr * 0.15
-        return {"low": point["price"] - pad, "high": point["price"] + pad}, "swing"
-    if ema50 is not None and ((ema50 <= last_price) if direction == "bullish" else ema50 >= last_price):
-        pad = atr * 0.15
-        return {"low": ema50 - pad, "high": ema50 + pad}, "ema"
-    anchor = last_price - atr * 0.8 if direction == "bullish" else last_price + atr * 0.8
-    pad = atr * 0.15
-    return {"low": anchor - pad, "high": anchor + pad}, "atr_fallback"
 
 
 def _targets(direction, entry, stop, atr, opposite_zones, spread, zone_low, zone_high):

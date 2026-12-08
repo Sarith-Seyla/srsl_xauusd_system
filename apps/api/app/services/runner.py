@@ -179,6 +179,9 @@ def _hold_plan(db, report: dict, candles: list, now: datetime) -> None:
     saved = _recent_trade(db, now)
     if not saved:
         return
+    held_basis = ((saved.get("scenarios") or {}).get(direction) or {}).get("entry_basis")
+    if held_basis not in {"h4_demand", "h4_supply", "h4_fvg"}:
+        return
     plan = saved["recommendation"]
     if plan.get("direction") != direction:
         return
@@ -196,11 +199,11 @@ def _hold_plan(db, report: dict, candles: list, now: datetime) -> None:
         fresh[key] = plan.get(key)
     atr = ((report.get("timeframes") or {}).get("M15") or {}).get("indicators", {}).get("atr14") or 1
     from core.scenario_engine.generator import _placement, estimate_entry_match
-    from core.scoring.score import decide_state
+    from core.scoring.score import apply_scored_reward, decide_state, hide_unpublished_plan
 
     status, _distance, distance_atr = _placement(direction, price, zone["low"], zone["high"], stop, float(atr))
     fresh["zone_status"] = status
-    rr = next((item.get("risk_reward") for item in fresh.get("targets") or [] if item.get("name") == "TP2"), None)
+    rr = apply_scored_reward(fresh)
     state, reason = decide_state(
         data_status=report["data_status"],
         conflict=bool(fresh.get("htf_conflict")),
@@ -215,6 +218,7 @@ def _hold_plan(db, report: dict, candles: list, now: datetime) -> None:
     )
     fresh["state"] = state
     fresh["state_reason"] = reason
+    hide_unpublished_plan(fresh)
     fresh["entry_match"] = estimate_entry_match(direction, price, zone, candles, now)
     fresh["held_until"] = iso(held_until)
     scenarios = report.setdefault("scenarios", {})
@@ -497,8 +501,10 @@ def _signal(report: dict, vote: dict | None) -> dict:
     status = recommendation.get("zone_status")
     inside = status == "inside"
     near = status in {"inside", "approaching"}
-    late = status == "extended" and recommendation.get("state") in {"BUY_SCENARIO", "SELL_SCENARIO"}
-    active = recommendation.get("state") in {"BUY_SCENARIO", "SELL_SCENARIO"} and near and (not strong or agrees)
+    ratio = recommendation.get("reward_ratio")
+    published = ratio is not None and ratio >= 2 and recommendation.get("state") in {"BUY_SCENARIO", "SELL_SCENARIO"}
+    late = status == "extended" and published
+    active = published and near and not inside and (not strong or agrees)
     targets = [item for item in recommendation.get("targets") or [] if item.get("available")]
     tp1 = next((item for item in targets if item["name"] == "TP1"), None)
     tp2 = next((item for item in targets if item["name"] == "TP2"), None)
@@ -515,7 +521,7 @@ def _signal(report: dict, vote: dict | None) -> dict:
     elif recommendation.get("htf_conflict"):
         engines = "No trade. Daily or 4-hour bias opposes the 1-hour direction."
     else:
-        engines = "No trade. The 1-hour bias and the 15-minute trigger are not both ready."
+        engines = recommendation.get("state_reason") or "No trade. The 1-hour bias and the 15-minute trigger are not both ready."
     show_levels = active or late
     return {
         "active": active,
