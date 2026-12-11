@@ -53,7 +53,10 @@ def test_api_analysis_cycle_and_safety(tmp_path):
         assert clean["places_orders"] is False
         assert clean["affects_scenario"] is False
         assert clean["score"] in (0, 1, None)
-        assert "GC=F 5-session score" in exported.text
+        assert "5-session score" in exported.text
+        assert clean["trained_on"] == "GC=F"
+        assert "not a promise of profit" in clean["card_line"]
+        assert clean["symbol"] == "XAUUSD-MOCK"
         candles = client.get("/api/v1/market/xauusd/candles?timeframe=H1&limit=50", headers=headers)
         assert candles.status_code == 200
         assert len(candles.json()["candles"]) == 50

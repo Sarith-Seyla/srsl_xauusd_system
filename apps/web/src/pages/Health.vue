@@ -9,7 +9,7 @@
       <div class="row"><span>Last fetch</span><strong>{{ stamp(health.status.last_fetch) }}</strong></div>
       <div class="row"><span>Last analysis</span><strong>{{ stamp(health.status.last_success) }}</strong></div>
       <div class="row"><span>Last state</span><strong>{{ health.status.last_state || "—" }} / {{ health.status.last_score ?? "—" }}</strong></div>
-      <div class="row"><span>GC=F 5-session</span><strong>{{ health.status.clean_model_score ?? "—" }} · {{ health.status.clean_model_session || "—" }}</strong></div>
+      <div class="row"><span>XAUUSD 5-session</span><strong>{{ health.status.clean_model_score ?? "—" }} · {{ health.status.clean_model_close ?? "—" }}</strong></div>
       <div class="row"><span>Calendar</span><strong>{{ health.status.calendar_status || "—" }}</strong></div>
       <div class="row"><span>News</span><strong>{{ health.status.news_status || "—" }}</strong></div>
       <p v-if="health.status.last_error" class="down">{{ health.status.last_error }}</p>
@@ -44,7 +44,7 @@ const health = ref<{
   scheduler?: boolean;
   interval_seconds?: number;
   market_provider?: string;
-  status?: { last_fetch?: string | null; last_success?: string | null; last_state?: string | null; last_score?: number | null; clean_model_score?: number | null; clean_model_session?: string | null; calendar_status?: string | null; news_status?: string | null; last_error?: string | null };
+  status?: { last_fetch?: string | null; last_success?: string | null; last_state?: string | null; last_score?: number | null; clean_model_score?: number | null; clean_model_close?: number | null; clean_model_session?: string | null; calendar_status?: string | null; news_status?: string | null; last_error?: string | null };
 } | null>(null);
 function stamp(value?: string | null) {
   if (!value) return "—";

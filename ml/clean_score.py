@@ -1,15 +1,15 @@
-"""Score-only reader for the saved GC=F five-session model.
+"""Score-only reader for the saved five-session model.
 
-Loads artifacts/model.joblib, builds the seven causal features, scales the
-latest daily row, and returns predict(). A score of 1 means the model expects
-the GC=F close five sessions ahead to be higher. This module does not fit the
-model, place orders, or change the rules scenario.
+The saved file was trained on GC=F. This module does not refit it. It builds the
+seven features from the desk's own daily bars, scales that row, and returns
+predict(). A score of 1 means the model expects that series' close five
+sessions ahead to be higher. It does not place orders or change the scenario.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -27,37 +27,57 @@ FEATURE_NAMES = [
     "vol_20",
 ]
 DEFAULT_MODEL_PATH = Path("D:/XAUUSD Model/xauusd-clean/artifacts/model.joblib")
-TICKER = "GC=F"
+TRAINED_ON = "GC=F"
 HORIZON = 5
+CARD_LINE = "Trained on GC=F. Analysis, not a promise of profit."
 HOLDOUT_NOTE = (
     "Holdout 22 Sep 2021–10 Dec 2026 was +22% after 2 bps versus buy-and-hold +108%. "
-    "This score does not refit that window, does not change the scenario, and does not place orders."
+    "This score does not refit that window. It is analysis, not a promise of profit, and it does not place orders."
 )
-_CACHE: dict = {"key": None, "at": None, "score": None}
 _BUNDLE: dict = {"key": None, "bundle": None}
 
 
-def latest_clean_score(model_path: str | Path | None = None, closes: pd.Series | None = None, *, force: bool = False) -> dict:
-    """Score the latest GC=F session. Pass closes to skip the download."""
+def latest_clean_score(
+    model_path: str | Path | None = None,
+    closes: pd.Series | None = None,
+    *,
+    symbol: str = "XAUUSD",
+    source: str = "desk daily bars",
+    display_timezone: str = "Asia/Phnom_Penh",
+) -> dict:
+    """Score the latest finished daily bar. Pass the desk's closes; nothing is downloaded here."""
     path = Path(model_path or DEFAULT_MODEL_PATH)
-    supplied = closes is not None
-    if not supplied and not force:
-        cached = _cached(path)
-        if cached is not None:
-            return cached
     try:
+        if closes is None or len(closes) == 0:
+            raise RuntimeError("No daily bars were passed from the desk.")
         bundle = _load_bundle(path)
-        source = "caller"
-        forming = None
-        if not supplied:
-            closes, source, forming = _closes_for_score(path)
-        score = _score_closes(closes, bundle, source=source, model_path=path, forming_note=forming)
+        finished, forming = _drop_open_bar(_as_close(closes), display_timezone=display_timezone)
+        return _score_closes(
+            finished,
+            bundle,
+            source=source,
+            model_path=path,
+            symbol=symbol,
+            forming_note=forming,
+            display_timezone=display_timezone,
+        )
     except Exception as exc:
         logger.warning("clean model score unavailable: %s", exc)
-        score = _unavailable(str(exc), path)
-    if not supplied:
-        _CACHE.update(key=_cache_key(path), at=datetime.now(timezone.utc), score=score)
-    return score
+        return _unavailable(str(exc), path, symbol)
+
+
+def closes_from_candles(candles) -> pd.Series:
+    """Daily closes from the desk's candle objects or dicts, in time order."""
+    index = []
+    values = []
+    for candle in candles:
+        stamp = candle.timestamp if hasattr(candle, "timestamp") else candle["timestamp"]
+        close = candle.close if hasattr(candle, "close") else candle["close"]
+        index.append(pd.Timestamp(stamp))
+        values.append(float(close))
+    if not index:
+        return pd.Series(dtype=float)
+    return _as_close(pd.Series(values, index=pd.DatetimeIndex(index), dtype=float))
 
 
 def feature_frame(close: pd.Series) -> pd.DataFrame:
@@ -77,7 +97,33 @@ def feature_frame(close: pd.Series) -> pd.DataFrame:
     return frame.dropna(subset=FEATURE_NAMES).copy()
 
 
-def _score_closes(closes: pd.Series, bundle: dict, *, source: str, model_path: Path, forming_note: str | None = None) -> dict:
+def desk_daily():
+    """Read daily bars from the same provider the desk is configured to use.
+
+    MetaTrader is opened only for quotes and candles. This does not send an order.
+    """
+    from apps.api.app.config import Settings
+    from core.market_data.factory import build_provider
+
+    settings = Settings()
+    payload = build_provider(settings.market_provider, settings).fetch()
+    candles = payload.candles.get("D1") or []
+    if len(candles) < 50:
+        raise RuntimeError(f"The desk returned {len(candles)} daily bars for {payload.quote.symbol}.")
+    source = f"{payload.quote.provider} {payload.quote.symbol} daily"
+    return closes_from_candles(candles), payload.quote.symbol, source, payload.quote.last, settings.display_timezone
+
+
+def _score_closes(
+    closes: pd.Series,
+    bundle: dict,
+    *,
+    source: str,
+    model_path: Path,
+    symbol: str = "XAUUSD",
+    forming_note: str | None = None,
+    display_timezone: str = "Asia/Phnom_Penh",
+) -> dict:
     names = [str(name) for name in bundle["feature_names"]]
     if names != FEATURE_NAMES:
         raise RuntimeError(f"model feature_names are {names}")
@@ -85,7 +131,7 @@ def _score_closes(closes: pd.Series, bundle: dict, *, source: str, model_path: P
     scaler = bundle["scaler"]
     frame = feature_frame(closes)
     if frame.empty:
-        raise RuntimeError("Need at least 50 daily GC=F closes before the seven features are defined.")
+        raise RuntimeError(f"Need at least 50 finished daily {symbol} closes before the seven features are defined.")
     raw = frame.iloc[[-1]][names]
     scaled = pd.DataFrame(scaler.transform(raw), columns=names)
     prediction = int(model.predict(scaled)[0])
@@ -94,21 +140,25 @@ def _score_closes(closes: pd.Series, bundle: dict, *, source: str, model_path: P
     higher = prediction == 1
     session = pd.Timestamp(frame.index[-1])
     bar_time = session.tz_localize("UTC") if session.tzinfo is None else session.tz_convert("UTC")
+    session_day = _local_date(session, display_timezone)
+    name = symbol or "XAUUSD"
     return {
-        "id": "gc-f-five-session",
+        "id": "xauusd-five-session",
         "available": True,
         "score": prediction,
         "expects_higher": higher,
         "label": (
-            "Expects the GC=F close five sessions ahead to be higher."
+            f"Expects the {name} close five sessions ahead to be higher. Score only, no orders."
             if higher
-            else "Does not expect the GC=F close five sessions ahead to be higher."
+            else f"Does not expect the {name} close five sessions ahead to be higher. Score only, no orders."
         ),
         "probability_up": _probability_up(model, scaled),
-        "session": session.date().isoformat(),
+        "session": session_day,
         "bar_time": bar_time.isoformat(),
         "close": round(float(frame["close"].iloc[-1]), 2),
-        "symbol": TICKER,
+        "symbol": name,
+        "trained_on": TRAINED_ON,
+        "card_line": CARD_LINE,
         "horizon_sessions": int(bundle.get("horizon") or HORIZON),
         "source": source,
         "forming_note": forming_note,
@@ -144,65 +194,47 @@ def _rsi(close: pd.Series, period: int = 14) -> pd.Series:
     return values
 
 
-def _closes_for_score(model_path: Path) -> tuple[pd.Series, str, str | None]:
+def _local_date(stamp: pd.Timestamp, display_timezone: str) -> str:
+    """Calendar date in the desk timezone. Naive stamps are UTC, matching stored candle times."""
+    moment = pd.Timestamp(stamp)
+    if moment.tzinfo is None:
+        moment = moment.tz_localize("UTC")
     try:
-        series, forming = _fetch_gc_closes()
-        return series, "Yahoo Finance GC=F daily", forming
-    except Exception as exc:
-        logger.warning("GC=F download failed (%s); reading the saved daily file", exc)
-        series = _saved_closes(model_path)
-        return series, f"saved daily file after live download failed ({exc})", None
+        local = moment.tz_convert(display_timezone)
+    except Exception:
+        local = moment.tz_convert("Asia/Phnom_Penh")
+    return local.date().isoformat()
 
 
-def _fetch_gc_closes() -> tuple[pd.Series, str | None]:
-    import httpx
-
-    from core.market_data.yahoo import CHART_URL, parse_yahoo_chart
-
-    with httpx.Client(timeout=20, headers={"User-Agent": "xauusd-ai-analyst/1.0"}) as client:
-        response = client.get(CHART_URL.format(symbol=TICKER), params={"interval": "1d", "range": "5y"})
-        response.raise_for_status()
-        payload = response.json()
-    _quote, candles = parse_yahoo_chart(payload, TICKER)
-    if len(candles) < 50:
-        raise RuntimeError(f"Yahoo Finance returned {len(candles)} GC=F daily bars.")
-    index = pd.DatetimeIndex([pd.Timestamp(candle.timestamp) for candle in candles])
-    if index.tz is None:
-        index = index.tz_localize("UTC")
-    index = index.tz_convert("UTC").tz_localize(None)
-    series = pd.Series([candle.close for candle in candles], index=index, dtype=float)
-    return _drop_forming_bar(_as_close(series))
-
-
-def _drop_forming_bar(series: pd.Series) -> tuple[pd.Series, str | None]:
-    """Leave out a daily bar that is still printing. Finished bars share a clock time."""
+def _drop_open_bar(
+    series: pd.Series,
+    now: datetime | pd.Timestamp | None = None,
+    display_timezone: str = "Asia/Phnom_Penh",
+) -> tuple[pd.Series, str | None]:
+    """Leave out a daily bar that opened less than one day ago. Finished bars stay."""
     if len(series) < 5:
         return series, None
+    moment = pd.Timestamp(now or datetime.now(timezone.utc))
+    if moment.tzinfo is None:
+        moment = moment.tz_localize("UTC")
+    moment = moment.tz_convert("UTC").tz_localize(None)
     last = pd.Timestamp(series.index[-1])
-    previous = pd.Timestamp(series.index[-2])
-    if (last.hour, last.minute) == (previous.hour, previous.minute):
+    if last.tzinfo is not None:
+        last = last.tz_convert("UTC").tz_localize(None)
+    if moment >= last + pd.Timedelta(days=1):
         return series, None
+    previous = pd.Timestamp(series.index[-2])
     note = (
-        f"The {last.date().isoformat()} bar is still forming at {float(series.iloc[-1]):.2f} "
-        f"and is not scored. The score uses the finished {previous.date().isoformat()} close."
+        f"The {_local_date(last, display_timezone)} bar is still open at {float(series.iloc[-1]):.2f} "
+        f"and is not scored. The score uses the finished {_local_date(previous, display_timezone)} close."
     )
     return series.iloc[:-1], note
 
 
-def _saved_closes(model_path: Path) -> pd.Series:
-    path = model_path.resolve().parent.parent / "data" / "gc_f_daily.csv"
-    if not path.exists():
-        raise RuntimeError(f"saved GC=F file is missing at {path}")
-    frame = pd.read_csv(path, index_col=0, parse_dates=True)
-    if "Close" not in frame.columns:
-        raise RuntimeError(f"{path} has no Close column")
-    series = frame["Close"]
-    series.index = pd.DatetimeIndex(pd.to_datetime(series.index, utc=True)).tz_convert(None)
-    return _as_close(series)
-
-
 def _as_close(close: pd.Series) -> pd.Series:
     series = pd.Series(close, dtype=float).copy()
+    if len(series) == 0:
+        return series
     if not isinstance(series.index, pd.DatetimeIndex):
         series.index = pd.DatetimeIndex(pd.to_datetime(series.index, utc=True)).tz_convert(None)
     elif series.index.tz is not None:
@@ -235,32 +267,20 @@ def _load_bundle(path: Path) -> dict:
     return bundle
 
 
-def _cached(path: Path) -> dict | None:
-    cached = _CACHE.get("score")
-    stamp = _CACHE.get("at")
-    if cached is None or stamp is None or _CACHE.get("key") != _cache_key(path):
-        return None
-    if datetime.now(timezone.utc) - stamp > timedelta(minutes=10):
-        return None
-    return cached
-
-
-def _cache_key(path: Path) -> str:
-    return str(path)
-
-
-def _unavailable(reason: str, path: Path) -> dict:
+def _unavailable(reason: str, path: Path, symbol: str = "XAUUSD") -> dict:
     return {
-        "id": "gc-f-five-session",
+        "id": "xauusd-five-session",
         "available": False,
         "score": None,
         "expects_higher": None,
-        "label": "GC=F model score is unavailable.",
+        "label": f"{symbol} five-session score is unavailable.",
         "probability_up": None,
         "session": None,
         "bar_time": None,
         "close": None,
-        "symbol": TICKER,
+        "symbol": symbol,
+        "trained_on": TRAINED_ON,
+        "card_line": CARD_LINE,
         "horizon_sessions": HORIZON,
         "source": None,
         "forming_note": None,
@@ -273,19 +293,25 @@ def _unavailable(reason: str, path: Path) -> dict:
 
 
 def main() -> None:
-    score = latest_clean_score(force=True)
+    try:
+        closes, symbol, source, last, display_timezone = desk_daily()
+    except Exception as exc:
+        print(f"XAUUSD 5-session score unavailable. {exc}")
+        return
+    score = latest_clean_score(closes=closes, symbol=symbol, source=source, display_timezone=display_timezone)
     if not score["available"]:
-        print(f"GC=F 5-session score unavailable. {score['note']}")
+        print(f"XAUUSD 5-session score unavailable. {score['note']}")
         return
     direction = "higher" if score["expects_higher"] else "not higher"
     print(
-        f"GC=F 5-session score {score['score']} ({direction}) "
-        f"session {score['session']} close {score['close']} source {score['source']}"
+        f"{symbol} 5-session score {score['score']} ({direction}) "
+        f"finished bar {score['session']} close {score['close']} "
+        f"desk last {last} source {source}"
     )
     if score.get("forming_note"):
         print(score["forming_note"])
     print(score["label"])
-    print(score["note"])
+    print(score["card_line"])
 
 
 if __name__ == "__main__":

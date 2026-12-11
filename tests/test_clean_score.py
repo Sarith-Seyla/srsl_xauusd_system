@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ml.clean_score import FEATURE_NAMES, _drop_forming_bar, _score_closes, feature_frame, latest_clean_score
+from ml.clean_score import FEATURE_NAMES, _drop_open_bar, _score_closes, feature_frame, latest_clean_score
 
 CLEAN_ROOT = Path(r"D:\XAUUSD Model\xauusd-clean")
 MODEL_PATH = CLEAN_ROOT / "artifacts" / "model.joblib"
@@ -67,6 +67,9 @@ def test_score_scales_the_row_before_predict():
     assert not np.allclose(scaler.raw, 0.25)
     np.testing.assert_allclose(model.seen, np.full_like(model.seen, 0.25))
     assert "five sessions ahead to be higher" in score["label"]
+    assert "Score only, no orders" in score["label"]
+    assert score["trained_on"] == "GC=F"
+    assert score["card_line"] == "Trained on GC=F. Analysis, not a promise of profit."
 
 
 def test_zero_means_not_higher():
@@ -89,13 +92,14 @@ def test_zero_means_not_higher():
     assert score["label"].startswith("Does not expect")
 
 
-def test_forming_daily_bar_is_left_out():
-    index = [ts + pd.Timedelta(hours=5) for ts in pd.bdate_range("2024-01-01", periods=60)]
-    index[-1] = index[-1].normalize() + pd.Timedelta(hours=3, minutes=47)
-    series = pd.Series(range(1800, 1860), index=pd.DatetimeIndex(index), dtype=float)
-    finished, note = _drop_forming_bar(series)
+def test_open_daily_bar_is_left_out_even_when_the_clock_matches():
+    now = pd.Timestamp("2026-12-11 04:16", tz="UTC")
+    index = pd.date_range("2026-09-01", periods=80, freq="D")
+    index = index[:-1].append(pd.DatetimeIndex(["2026-12-11"]))
+    series = pd.Series(np.linspace(2300, 2700, len(index)), index=index)
+    finished, note = _drop_open_bar(series, now=now)
     assert len(finished) == len(series) - 1
-    assert "still forming" in note
+    assert "still open" in note
     assert pd.Timestamp(finished.index[-1]) == index[-2]
 
 
@@ -115,7 +119,9 @@ def test_saved_model_scores_without_rewriting_the_file():
     assert score["available"] is True
     assert score["score"] in (0, 1)
     assert score["expects_higher"] is (score["score"] == 1)
-    assert score["symbol"] == "GC=F"
+    assert score["symbol"] == "XAUUSD"
+    assert score["trained_on"] == "GC=F"
+    assert "Score only, no orders" in score["label"]
     assert score["places_orders"] is False
     assert score["affects_scenario"] is False
     assert list(score["features"]) == FEATURE_NAMES

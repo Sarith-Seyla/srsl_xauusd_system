@@ -48,9 +48,13 @@ def to_text(report: dict) -> str:
     clean = report.get("clean_model") or {}
     if clean:
         lines.append(
-            f"GC=F 5-session score: {clean.get('score') if clean.get('score') is not None else 'unavailable'}"
-            f" — {clean.get('label')} Session {clean.get('session') or 'n/a'}."
+            f"{clean.get('symbol') or 'XAUUSD'} 5-session score: "
+            f"{clean.get('score') if clean.get('score') is not None else 'unavailable'}"
+            f" — {clean.get('label')} Finished close {clean.get('close') if clean.get('close') is not None else 'n/a'}"
+            f" on {clean.get('session') or 'n/a'}."
         )
+        if clean.get("card_line"):
+            lines.append(clean["card_line"])
         if clean.get("forming_note"):
             lines.append(clean["forming_note"])
     lines.append(recommendation.get("disclaimer") or "")

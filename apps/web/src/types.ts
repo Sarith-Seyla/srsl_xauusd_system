@@ -115,6 +115,8 @@ export interface Report {
     session?: string | null;
     close?: number | null;
     symbol?: string;
+    trained_on?: string;
+    card_line?: string;
     note?: string;
     forming_note?: string | null;
     source?: string | null;

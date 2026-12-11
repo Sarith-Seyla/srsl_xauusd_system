@@ -65,13 +65,13 @@ pytest
 
 Indicators, structure, sessions, scenarios, and the confluence score are deterministic rules. The model catalog lists XGBoost, sequence models, and forecasters as research candidates. They do not vote on a live report until a walk-forward model is promoted. The training harness in `ml/training` is for experiments only.
 
-## GC=F five-session score
+## Five-session score
 
-The dashboard shows one extra number beside the confluence score. It is the saved clean model at `D:\XAUUSD Model\xauusd-clean\artifacts\model.joblib` (`model`, `scaler`, `feature_names`). The features are `ret_1`, `ret_5`, `ret_20`, `rsi_14`, `dist_sma_20`, `dist_sma_50`, and `vol_20`. The row is scaled before `predict`. A score of 1 means the model expects the GC=F close five sessions ahead to be higher. A score of 0 means it does not.
+The dashboard shows one extra number beside the confluence score. It uses the saved model at `D:\XAUUSD Model\xauusd-clean\artifacts\model.joblib` (`model`, `scaler`, `feature_names`). That file was trained on GC=F and is not refit. The features are built from the same daily bars the desk already shows, which is MetaTrader XAUUSD when `MARKET_PROVIDER=mt5`. The row is scaled before `predict`. A score of 1 means the model expects that series' close five sessions ahead to be higher. A score of 0 means it does not.
 
-The series is Yahoo Finance `GC=F` daily, not the broker XAUUSD quote. A bar that is still forming is left out, because the model was trained on finished session closes. The model file is only loaded. It is not refit, including on the 22 Sep 2021–10 Dec 2026 holdout. That holdout was +22% after 2 bps versus buy-and-hold +108%. The score does not change the scenario and does not place orders.
+The card states this in one line: trained on GC=F, and the number is analysis, not a promise of profit. The scored close is the latest finished daily bar, so it matches that series rather than a separate futures quote. A bar that is still open is left out. The holdout on 22 Sep 2021–10 Dec 2026 was +22% after 2 bps versus buy-and-hold +108%. The score does not change the scenario. Reading MetaTrader here is the same quote-and-candle feed the desk already uses. No order is sent.
 
-Loading the file needs scikit-learn and xgboost (`pip install -e ".[research]"` already includes them).
+Loading the file needs scikit-learn and xgboost (`pip install -e ".[research]"` already includes them). The desktop terminal has to be open and logged in, the same way the desk requires.
 
 Print the latest score without starting the server:
 
