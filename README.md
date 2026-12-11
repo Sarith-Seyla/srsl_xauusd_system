@@ -63,4 +63,21 @@ pytest
 
 ## What the live report uses
 
-Indicators, structure, sessions, scenarios, and the score are deterministic rules. The model catalog lists XGBoost, sequence models, and forecasters as research candidates. They do not vote on a live report until a walk-forward model is promoted. The training harness in `ml/training` is for experiments only.
+Indicators, structure, sessions, scenarios, and the confluence score are deterministic rules. The model catalog lists XGBoost, sequence models, and forecasters as research candidates. They do not vote on a live report until a walk-forward model is promoted. The training harness in `ml/training` is for experiments only.
+
+## GC=F five-session score
+
+The dashboard shows one extra number beside the confluence score. It is the saved clean model at `D:\XAUUSD Model\xauusd-clean\artifacts\model.joblib` (`model`, `scaler`, `feature_names`). The features are `ret_1`, `ret_5`, `ret_20`, `rsi_14`, `dist_sma_20`, `dist_sma_50`, and `vol_20`. The row is scaled before `predict`. A score of 1 means the model expects the GC=F close five sessions ahead to be higher. A score of 0 means it does not.
+
+The series is Yahoo Finance `GC=F` daily, not the broker XAUUSD quote. A bar that is still forming is left out, because the model was trained on finished session closes. The model file is only loaded. It is not refit, including on the 22 Sep 2021–10 Dec 2026 holdout. That holdout was +22% after 2 bps versus buy-and-hold +108%. The score does not change the scenario and does not place orders.
+
+Loading the file needs scikit-learn and xgboost (`pip install -e ".[research]"` already includes them).
+
+Print the latest score without starting the server:
+
+```powershell
+cd D:\Xauusd_project
+python -m ml.clean_score
+```
+
+The same score is stored on each analysis as `clean_model`, written in the analysis log next to the confluence score, and included in the text export. `CLEAN_MODEL_PATH` overrides the model file.

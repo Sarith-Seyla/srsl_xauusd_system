@@ -49,6 +49,11 @@ def test_api_analysis_cycle_and_safety(tmp_path):
         exported = client.get(f"/api/v1/analysis/{report['snapshot_id']}/export", headers=headers)
         assert exported.status_code == 200
         assert "XAUUSD AI MARKET ANALYSIS" in exported.text
+        clean = report["clean_model"]
+        assert clean["places_orders"] is False
+        assert clean["affects_scenario"] is False
+        assert clean["score"] in (0, 1, None)
+        assert "GC=F 5-session score" in exported.text
         candles = client.get("/api/v1/market/xauusd/candles?timeframe=H1&limit=50", headers=headers)
         assert candles.status_code == 200
         assert len(candles.json()["candles"]) == 50

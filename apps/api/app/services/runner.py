@@ -11,6 +11,7 @@ from core.notifications.scanner import scan
 from core.notifications.telegram import format_alert, send_message
 from core.ai_orchestrator.panel import apply_language_panel
 from core.pipeline import analyze
+from ml.clean_score import latest_clean_score
 from ml.ensemble import evaluate
 from core.utils import ensure_utc, iso, utcnow
 from core.version import APP_VERSION
@@ -99,6 +100,17 @@ def _run_cycle(state) -> dict:
         report["models"] = evaluate(payload.candles.get("H1") or [])
         _apply_model_gate(report)
         apply_language_panel(report, settings)
+        clean_model = latest_clean_score(settings.clean_model_path)
+        report["clean_model"] = clean_model
+        state.status["clean_model_score"] = clean_model.get("score")
+        state.status["clean_model_session"] = clean_model.get("session")
+        logger.info(
+            "analysis state=%s score=%s clean_model=%s session=%s",
+            report["recommendation"]["state"],
+            report["recommendation"]["score"],
+            clean_model.get("score"),
+            clean_model.get("session"),
+        )
         snapshot_id = str(uuid.uuid4())
         report["snapshot_id"] = snapshot_id
         report["news"] = news

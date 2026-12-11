@@ -107,6 +107,20 @@ export interface Report {
     vote?: { direction?: string; weight?: number; eligible?: number } | null;
     models?: { id: string; status: string; direction?: string | null; balanced_accuracy?: number | null; note?: string }[];
   };
+  clean_model?: {
+    available: boolean;
+    score: number | null;
+    expects_higher: boolean | null;
+    label: string;
+    session?: string | null;
+    close?: number | null;
+    symbol?: string;
+    note?: string;
+    forming_note?: string | null;
+    source?: string | null;
+    affects_scenario?: boolean;
+    places_orders?: boolean;
+  };
   language_models?: {
     statement?: string;
     consensus?: string | null;

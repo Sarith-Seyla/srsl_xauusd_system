@@ -3,7 +3,7 @@
     <p>No saved analysis yet. Run one to calculate the current XAUUSD scenarios.</p>
   </section>
   <section v-else class="grid" style="gap: 14px">
-    <div class="grid four">
+    <div class="grid five">
       <article class="card">
         <p class="muted">Last</p>
         <p class="price" :class="priceFlash">{{ px(liveLast) }}</p>
@@ -22,6 +22,13 @@
         <p class="price">{{ report.recommendation.score }}</p>
         <div class="bar"><span :style="{ width: report.recommendation.score + '%' }"></span></div>
         <p class="muted">{{ report.recommendation.score_label }}</p>
+      </article>
+      <article class="card">
+        <p class="muted">GC=F 5-session score</p>
+        <p class="price">{{ cleanScore }}</p>
+        <p>{{ cleanHeadline }}</p>
+        <p class="muted">{{ cleanMeta }}</p>
+        <p v-if="report.clean_model?.forming_note" class="muted">{{ report.clean_model.forming_note }}</p>
       </article>
       <article class="card">
         <p class="muted">Freshness</p>
@@ -123,6 +130,18 @@ watch(liveLast, (next, prev) => {
 });
 const liveStamp = computed(() => market.tick?.timestamp || report.value?.quote.timestamp || "");
 const liveSpread = computed(() => market.tick?.spread ?? report.value?.quote.spread);
+const cleanScore = computed(() => (report.value?.clean_model?.available ? String(report.value.clean_model.score) : "—"));
+const cleanHeadline = computed(() => {
+  const row = report.value?.clean_model;
+  if (!row?.available) return row?.label || "Score only. It does not change the scenario.";
+  return row.expects_higher ? "Higher close in 5 sessions" : "Not a higher close in 5 sessions";
+});
+const cleanMeta = computed(() => {
+  const row = report.value?.clean_model;
+  if (!row?.available) return "Does not change the scenario or place orders.";
+  const close = row.close == null ? "" : ` · ${px(row.close)}`;
+  return `${row.session || "—"}${close} · score only`;
+});
 const frames = ["D1", "H4", "H1", "M15", "M5"];
 const view = (name: string) => report.value?.timeframes[name];
 const zone = computed(() => {

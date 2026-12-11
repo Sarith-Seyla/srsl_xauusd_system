@@ -45,6 +45,14 @@ def to_text(report: dict) -> str:
             f"{target.get('name')}: {_px(target.get('price'))} | R:R {target.get('risk_reward')} | {target.get('rationale')}"
         )
     lines.append(f"Score: {recommendation.get('score')}/100 — {recommendation.get('score_label')}")
+    clean = report.get("clean_model") or {}
+    if clean:
+        lines.append(
+            f"GC=F 5-session score: {clean.get('score') if clean.get('score') is not None else 'unavailable'}"
+            f" — {clean.get('label')} Session {clean.get('session') or 'n/a'}."
+        )
+        if clean.get("forming_note"):
+            lines.append(clean["forming_note"])
     lines.append(recommendation.get("disclaimer") or "")
     lines.extend(["", "Supporting evidence:"])
     lines.extend(f"- {item}" for item in recommendation.get("supporting_evidence") or [])

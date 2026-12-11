@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080"
     news_rss_url: str = ""
     calendar_url: str = "https://showmytrades.com/api/public/calendar/v1?currency=USD&impact=high,medium,low&days=7"
+    # Score only. The file is read and never refit. It does not place orders.
+    clean_model_path: str = "D:/XAUUSD Model/xauusd-clean/artifacts/model.joblib"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
