@@ -1,9 +1,11 @@
 <template>
-  <section v-if="!report" class="card empty">
-    <p>No saved analysis yet. Run one to calculate the current XAUUSD scenarios.</p>
-  </section>
-  <section v-else class="grid" style="gap: 14px">
-    <div class="grid five">
+  <section class="desk">
+    <div class="desk-center grid">
+    <section v-if="!report" class="card empty">
+      <p>No saved analysis yet. Run one to calculate the current XAUUSD scenarios.</p>
+    </section>
+    <template v-else>
+    <div class="desk-metrics">
       <article class="card">
         <p class="muted">Last</p>
         <p class="price" :class="priceFlash">{{ px(liveLast) }}</p>
@@ -92,6 +94,25 @@
         <span>Models {{ report.model_plan?.available ? report.model_plan.direction : "off" }}</span>
       </div>
     </article>
+    </template>
+    </div>
+    <aside class="reading">
+      <article class="card">
+        <p class="muted">{{ cautious ? "Caution" : "This step" }}</p>
+        <h2>{{ stepTitle }}</h2>
+        <p>{{ stepBody }}</p>
+      </article>
+      <article class="card">
+        <p class="muted">Next</p>
+        <p>{{ nextAction }}</p>
+      </article>
+      <article class="card">
+        <p class="muted">What this reading means</p>
+        <ul class="check">
+          <li v-for="item in checklist" :key="item">{{ item }}</li>
+        </ul>
+      </article>
+    </aside>
   </section>
 </template>
 
@@ -142,6 +163,36 @@ const cleanMeta = computed(() => {
   if (!row?.available) return "Score only, no orders.";
   const close = row.close == null ? "" : ` · ${px(row.close)}`;
   return `${row.session || "—"}${close} · score only, no orders`;
+});
+const cautious = computed(() => {
+  const state = report.value?.recommendation.state || "";
+  return !report.value || report.value.data_status !== "valid" || state === "WAIT" || state === "EVENT_CAUTION" || state === "NO_CLEAR_SETUP";
+});
+const stepTitle = computed(() => report.value?.recommendation.state.replaceAll("_", " ") || "No reading yet");
+const stepBody = computed(() => {
+  const current = report.value;
+  if (!current) return "Run an analysis to calculate the current XAUUSD reading.";
+  if (current.data_status !== "valid") return "The feed is not valid, so this step is caution, not a trade.";
+  return current.signal?.engines || current.recommendation.state_reason;
+});
+const nextAction = computed(() => {
+  const current = report.value;
+  if (!current) return "Run analysis.";
+  if (current.signal?.side === "BUY" || current.signal?.side === "SELL") return current.signal.engines || current.recommendation.trigger;
+  return current.recommendation.trigger || current.recommendation.state_reason;
+});
+const checklist = computed(() => {
+  const current = report.value;
+  if (!current) return ["Analysis only. No orders are sent."];
+  const clean = current.clean_model;
+  return [
+    `Confluence ${current.recommendation.score}/100. ${current.recommendation.score_label}`,
+    clean?.label || "The five-session score is not on this reading yet.",
+    clean?.card_line || "Analysis, not a promise of profit.",
+    `Direction ${current.recommendation.direction}. Data ${current.data_status}.`,
+    current.recommendation.disclaimer,
+    clean?.forming_note || "",
+  ].filter(Boolean);
 });
 const frames = ["D1", "H4", "H1", "M15", "M5"];
 const view = (name: string) => report.value?.timeframes[name];

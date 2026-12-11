@@ -1,32 +1,36 @@
 <template>
   <div class="shell">
-    <aside>
+    <aside class="rail">
       <div class="brand">
         <span>XAUUSD</span>
         <small>Market analyst</small>
       </div>
+      <p class="rail-label">Desk sections</p>
       <nav>
         <RouterLink v-for="item in links" :key="item.to" :to="item.to">{{ item.label }}</RouterLink>
       </nav>
       <p class="aside-note">Analysis only. No orders. No broker connection.</p>
     </aside>
-    <div class="main">
-      <header class="top">
-        <div>
-          <p class="eyebrow">Asia/Phnom_Penh · ICT</p>
-          <h1>{{ title }}</h1>
-        </div>
-        <button class="primary" :disabled="market.loading" @click="market.run()">
-          {{ market.loading ? "Calculating…" : "Run analysis" }}
-        </button>
-      </header>
-      <p v-if="market.error" class="banner error">{{ market.error }}</p>
-      <p class="banner">Analysis only. You place any order yourself.</p>
-      <RouterView v-slot="{ Component }">
-        <Transition name="page" mode="out-in">
-          <component :is="Component" />
-        </Transition>
-      </RouterView>
+    <div class="workspace">
+      <div class="main">
+        <header class="top">
+          <nav class="view-pills" aria-label="Main views">
+            <RouterLink v-for="item in links" :key="item.to" :to="item.to" class="view-pill">{{ item.short }}</RouterLink>
+          </nav>
+          <button class="primary" :disabled="market.loading" @click="market.run()">
+            {{ market.loading ? "Calculating…" : "Run analysis" }}
+          </button>
+        </header>
+        <p class="eyebrow">Asia/Phnom_Penh · ICT</p>
+        <h1>{{ title }}</h1>
+        <p v-if="market.error" class="banner error" style="margin-top: 14px">{{ market.error }}</p>
+        <p class="banner" style="margin-top: 14px">Analysis only. You place any order yourself.</p>
+        <RouterView v-slot="{ Component }">
+          <Transition name="page" mode="out-in">
+            <component :is="Component" />
+          </Transition>
+        </RouterView>
+      </div>
     </div>
   </div>
 </template>
@@ -39,14 +43,14 @@ import { useMarket } from "./stores/market";
 const market = useMarket();
 const route = useRoute();
 const links = [
-  { to: "/", label: "Dashboard" },
-  { to: "/analysis", label: "Detailed analysis" },
-  { to: "/chart", label: "Chart lab" },
-  { to: "/news", label: "News & calendar" },
-  { to: "/history", label: "History" },
-  { to: "/alerts", label: "Alerts" },
-  { to: "/settings", label: "Settings" },
-  { to: "/health", label: "System health" },
+  { to: "/", label: "Desk", short: "Desk" },
+  { to: "/analysis", label: "Detailed analysis", short: "Analysis" },
+  { to: "/chart", label: "Chart lab", short: "Chart" },
+  { to: "/news", label: "News and calendar", short: "News" },
+  { to: "/history", label: "History", short: "History" },
+  { to: "/alerts", label: "Alerts", short: "Alerts" },
+  { to: "/settings", label: "Settings", short: "Settings" },
+  { to: "/health", label: "System health", short: "Health" },
 ];
 const titles: Record<string, string> = {
   "/": "Desk",

@@ -162,23 +162,23 @@ const lines = computed(() => {
   const zone = layer.value;
   if (showHigher && zone) {
     rows.push(
-      { price: zone.low, title: `${zone.name} low`, color: "#e2b657" },
-      { price: zone.high, title: `${zone.name} high`, color: "#e2b657" },
+      { price: zone.low, title: `${zone.name} low`, color: "#8a6232" },
+      { price: zone.high, title: `${zone.name} high`, color: "#8a6232" },
     );
     if (zone.edge != null && zone.edge !== zone.low && zone.edge !== zone.high) {
-      rows.push({ price: zone.edge, title: "15-minute edge", color: "#f3efe4" });
+      rows.push({ price: zone.edge, title: "15-minute edge", color: "#5c5346" });
     }
   }
   const trade = report.value?.short_trade;
   const shortFrames = ["M15", "M5", "M1"];
   if (trade?.zone && shortFrames.includes(timeframe.value)) {
-    const color = trade.direction === "bearish" ? "#e07a6a" : "#7dcea0";
+    const color = trade.direction === "bearish" ? "#9c4036" : "#1f7a4d";
     rows.push(
       { price: trade.zone.low, title: `${trade.name} low`, color },
       { price: trade.zone.high, title: `${trade.name} high`, color },
     );
     if ((trade.signal === "BUY" || trade.signal === "SELL") && trade.stop != null) {
-      rows.push({ price: trade.stop, title: "Stop", color: "#e07a6a" });
+      rows.push({ price: trade.stop, title: "Stop", color: "#9c4036" });
       for (const target of trade.targets || []) {
         if (target.price && (target.name === "TP1" || target.name === "TP2")) {
           rows.push({ price: target.price, title: target.name, color: "#8fb8d6" });
@@ -188,11 +188,11 @@ const lines = computed(() => {
     const demand = trade.demand;
     if (demand?.zone && (demand.zone.low !== trade.zone.low || demand.zone.high !== trade.zone.high)) {
       rows.push(
-        { price: demand.zone.low, title: "M15 demand low", color: "#7dcea0" },
-        { price: demand.zone.high, title: "M15 demand high", color: "#7dcea0" },
+        { price: demand.zone.low, title: "M15 demand low", color: "#1f7a4d" },
+        { price: demand.zone.high, title: "M15 demand high", color: "#1f7a4d" },
       );
       if (demand.signal === "BUY" && demand.stop != null) {
-        rows.push({ price: demand.stop, title: "Stop", color: "#e07a6a" });
+        rows.push({ price: demand.stop, title: "Stop", color: "#9c4036" });
         for (const target of demand.targets || []) {
           if (target.price && (target.name === "TP1" || target.name === "TP2")) {
             rows.push({ price: target.price, title: target.name, color: "#8fb8d6" });
@@ -203,7 +203,7 @@ const lines = computed(() => {
   }
   if (showHigher && trading.value) {
     const plan = study.value;
-    if (plan?.stop) rows.push({ price: plan.stop, title: "Stop", color: "#e07a6a" });
+    if (plan?.stop) rows.push({ price: plan.stop, title: "Stop", color: "#9c4036" });
     for (const target of plan?.targets || []) {
       if (target.price && (target.name === "TP1" || target.name === "TP2")) {
         rows.push({ price: target.price, title: target.name, color: "#8fb8d6" });
@@ -222,7 +222,7 @@ const markers = computed(() => {
     marks.push({
       time: plan.confirmation_time,
       text: "Reclaim",
-      color: "#e2b657",
+      color: "#8a6232",
       position: bearish ? "aboveBar" : "belowBar",
     });
   }
@@ -232,7 +232,7 @@ const markers = computed(() => {
     marks.push({
       time: trade.reclaim_time,
       text: timeframe.value === "M1" ? "Trigger" : "M5 reclaim",
-      color: "#f3efe4",
+      color: "#5c5346",
       position: bearish ? "aboveBar" : "belowBar",
     });
   }
@@ -241,7 +241,7 @@ const markers = computed(() => {
     marks.push({
       time: demand.reclaim_time,
       text: "M5 reclaim",
-      color: "#7dcea0",
+      color: "#1f7a4d",
       position: "belowBar",
     });
   }

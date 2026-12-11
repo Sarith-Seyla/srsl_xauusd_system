@@ -137,19 +137,19 @@ function onPointerMove(event: PointerEvent) {
 onMounted(() => {
   if (!host.value) return;
   chart = createChart(host.value, {
-    layout: { background: { color: "#1c1a16" }, textColor: "#f3efe4" },
-    grid: { vertLines: { color: "#2c281f" }, horzLines: { color: "#2c281f" } },
-    rightPriceScale: { borderColor: "#3a3428", autoScale: true },
-    timeScale: { borderColor: "#3a3428", timeVisible: true, shiftVisibleRangeOnNewBar: false },
+    layout: { background: { color: "#fbf7f0" }, textColor: "#2c261c" },
+    grid: { vertLines: { color: "#eadfce" }, horzLines: { color: "#eadfce" } },
+    rightPriceScale: { borderColor: "#e3d8c6", autoScale: true },
+    timeScale: { borderColor: "#e3d8c6", timeVisible: true, shiftVisibleRangeOnNewBar: false },
     crosshair: { mode: 0 },
     autoSize: true,
   });
   series = chart.addCandlestickSeries({
-    upColor: "#7dcea0",
-    downColor: "#e07a6a",
+    upColor: "#1f7a4d",
+    downColor: "#9c4036",
     borderVisible: false,
-    wickUpColor: "#7dcea0",
-    wickDownColor: "#e07a6a",
+    wickUpColor: "#1f7a4d",
+    wickDownColor: "#9c4036",
     priceLineVisible: true,
     lastValueVisible: true,
     autoscaleInfoProvider: (original) => {
