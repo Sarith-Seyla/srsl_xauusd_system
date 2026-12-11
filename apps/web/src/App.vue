@@ -21,10 +21,14 @@
             {{ market.loading ? "Calculating…" : "Run analysis" }}
           </button>
         </header>
-        <p class="eyebrow">Asia/Phnom_Penh · ICT</p>
-        <h1>{{ title }}</h1>
-        <p v-if="market.error" class="banner error" style="margin-top: 14px">{{ market.error }}</p>
-        <p class="banner" style="margin-top: 14px">Analysis only. You place any order yourself.</p>
+        <div class="page-head">
+          <div>
+            <p class="eyebrow">Asia/Phnom_Penh · ICT</p>
+            <h1>{{ title }}</h1>
+          </div>
+        </div>
+        <p v-if="market.error" class="banner error">{{ market.error }}</p>
+        <p class="banner">Analysis only. You place any order yourself.</p>
         <RouterView v-slot="{ Component }">
           <Transition name="page" mode="out-in">
             <component :is="Component" />

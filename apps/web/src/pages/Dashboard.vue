@@ -5,62 +5,63 @@
       <p>No saved analysis yet. Run one to calculate the current XAUUSD scenarios.</p>
     </section>
     <template v-else>
-    <div class="desk-metrics">
-      <article class="card">
-        <p class="muted">Last</p>
+    <div class="desk-lead">
+      <article class="card quote-card">
+        <p class="kicker">Last</p>
         <p class="price" :class="priceFlash">{{ px(liveLast) }}</p>
-        <p :class="changeClass">{{ signed(report.quote.daily_change) }} ({{ report.quote.daily_change_pct ?? "—" }}%)</p>
+        <p class="quote-change" :class="changeClass">{{ signed(report.quote.daily_change) }} ({{ report.quote.daily_change_pct ?? "—" }}%)</p>
         <p class="muted">{{ report.quote.provider }} · {{ report.quote.symbol }}</p>
       </article>
-      <article class="card">
-        <p class="muted">State</p>
+      <article v-if="report.signal" class="card signal" :class="pill">
+        <p class="kicker">Signal {{ ict(report.timestamp) }}</p>
+        <h2 class="signal-title">{{ headline }}</h2>
+        <template v-if="levels">
+          <div class="row"><span>Entry</span><strong>{{ zone }}</strong></div>
+          <div class="row"><span>Stop</span><strong>{{ px(report.recommendation.stop_reference) }}</strong></div>
+          <div v-for="target in liveTargets" :key="target.name" class="row">
+            <span>{{ target.name }}</span>
+            <strong>
+              {{ px(target.price) }} · 1:{{ target.risk_reward }}
+              <HitTick v-if="liveHit(target.price)" :label="target.name + ' hit'" />
+            </strong>
+          </div>
+          <p v-if="report.recommendation.held_until" class="muted">Held until {{ ict(report.recommendation.held_until) }}</p>
+        </template>
+      </article>
+    </div>
+    <div class="desk-metrics">
+      <article class="card metric-card">
+        <p class="kicker">State</p>
         <p><span class="pill" :class="pill">{{ report.recommendation.state.replaceAll("_", " ") }}</span></p>
         <p>{{ report.recommendation.direction }} · {{ report.regime.label }}</p>
         <p class="muted">{{ report.recommendation.state_reason }}</p>
         <p class="muted">{{ report.session.label }}</p>
       </article>
-      <article class="card">
-        <p class="muted">Confluence score</p>
+      <article class="card metric-card">
+        <p class="kicker">Confluence score</p>
         <p class="price">{{ report.recommendation.score }}</p>
         <div class="bar"><span :style="{ width: report.recommendation.score + '%' }"></span></div>
         <p class="muted">{{ report.recommendation.score_label }}</p>
       </article>
-      <article class="card">
-        <p class="muted">{{ report.clean_model?.symbol || "XAUUSD" }} 5-session score</p>
+      <article class="card metric-card">
+        <p class="kicker">{{ report.clean_model?.symbol || "XAUUSD" }} 5-session score</p>
         <p class="price">{{ cleanScore }}</p>
         <p>{{ cleanHeadline }}</p>
         <p class="muted">{{ cleanMeta }}</p>
         <p class="muted">{{ report.clean_model?.card_line || "Trained on GC=F. Analysis, not a promise of profit." }}</p>
         <p v-if="report.clean_model?.forming_note" class="muted">{{ report.clean_model.forming_note }}</p>
       </article>
-      <article class="card">
-        <p class="muted">Freshness</p>
+      <article class="card metric-card">
+        <p class="kicker">Freshness</p>
         <p>{{ report.data_status }}</p>
         <p class="muted"><span class="live-dot"></span>Quote {{ ict(liveStamp) }}</p>
         <p class="muted">Spread {{ liveSpread == null ? "unavailable" : px(liveSpread) }} · 1-second bid</p>
       </article>
     </div>
 
-    <article v-if="report.signal" class="card signal" :class="pill">
-      <p class="muted">Signal {{ ict(report.timestamp) }}</p>
-      <h2>{{ headline }}</h2>
-      <template v-if="levels">
-        <div class="row"><span>Entry</span><strong>{{ zone }}</strong></div>
-        <div class="row"><span>Stop</span><strong>{{ px(report.recommendation.stop_reference) }}</strong></div>
-        <div v-for="target in liveTargets" :key="target.name" class="row">
-          <span>{{ target.name }}</span>
-          <strong>
-            {{ px(target.price) }} · 1:{{ target.risk_reward }}
-            <HitTick v-if="liveHit(target.price)" :label="target.name + ' hit'" />
-          </strong>
-        </div>
-        <p v-if="report.recommendation.held_until" class="muted">Held until {{ ict(report.recommendation.held_until) }}</p>
-      </template>
-    </article>
-
     <article v-if="report.track_record" class="card">
-      <p class="muted">Win rate · valid signals only</p>
-      <p class="price">{{ report.track_record.win_rate == null ? "—" : report.track_record.win_rate + "%" }}</p>
+      <p class="kicker">Win rate · valid signals only</p>
+      <p class="stat">{{ report.track_record.win_rate == null ? "—" : report.track_record.win_rate + "%" }}</p>
       <p class="muted">{{ dayLine }}</p>
       <p class="muted"><span class="chip win">Valid {{ report.track_record.valid }}</span> · <span class="chip loss">Invalid {{ report.track_record.invalid }}</span></p>
       <div class="table-wrap">
@@ -98,16 +99,16 @@
     </div>
     <aside class="reading">
       <article class="card">
-        <p class="muted">{{ cautious ? "Caution" : "This step" }}</p>
-        <h2>{{ stepTitle }}</h2>
+        <p class="kicker">{{ cautious ? "Caution" : "This step" }}</p>
+        <h2 class="step-title">{{ stepTitle }}</h2>
         <p>{{ stepBody }}</p>
       </article>
       <article class="card">
-        <p class="muted">Next</p>
+        <p class="kicker">Next</p>
         <p>{{ nextAction }}</p>
       </article>
       <article class="card">
-        <p class="muted">What this reading means</p>
+        <p class="kicker">What this reading means</p>
         <ul class="check">
           <li v-for="item in checklist" :key="item">{{ item }}</li>
         </ul>
